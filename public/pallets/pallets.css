@@ -222,8 +222,15 @@ div.driver .meta { margin-left: 6px; }
 
 /* Which stops on this run have a pallet: ✓ + filled box = scanned, empty outline = not yet */
 .run-strip { display: flex; flex-wrap: wrap; justify-content: center; gap: 5px; margin-top: 12px; }
-.rs-box { min-width: 34px; height: 34px; padding: 0 4px; border-radius: 8px; border: 2px dashed rgba(255,255,255,.7); display: grid; place-items: center; font-size: 14px; font-weight: 800; color: #fff; box-sizing: border-box; }
+.rs-box { font: inherit; cursor: pointer; background: transparent; min-width: 40px; height: 40px; padding: 0 4px; border-radius: 8px; border: 2px dashed rgba(255,255,255,.7); display: grid; place-items: center; font-size: 14px; font-weight: 800; color: #fff; box-sizing: border-box; }
 .rs-box.got { border: 2px solid #fff; background: #fff; color: #111; }
 .rs-box.cur { outline: 3px solid #ffd166; outline-offset: 2px; }
 .rs-text { margin-top: 8px; font-size: 18px; font-weight: 700; }
 .num.got { width: auto; min-width: 40px; padding: 0 6px; border-radius: 20px; background: #fff; color: #111; }
+.rs-box.pick { box-shadow: 0 0 0 3px #111, 0 0 0 6px #fff; }
+.rs-panel { margin-top: 12px; background: rgba(0,0,0,.35); border-radius: 12px; padding: 12px; font-size: 18px; line-height: 1.35; text-align: left; }
+.rs-p-head { font-weight: 800; font-size: 19px; margin-bottom: 4px; }
+.rs-p-status { margin-top: 6px; font-weight: 700; }
+.rs-act { display: block; width: 100%; margin-top: 10px; padding: 12px; border: 0; border-radius: 10px; font: inherit; font-weight: 800; background: #fff; color: #111; }
+.rs-act.undo { background: #ffd166; }
+.rs-close { display: block; width: 100%; margin-top: 8px; padding: 8px; border: 1px solid rgba(255,255,255,.6); border-radius: 10px; background: transparent; color: #fff; font: inherit; }
