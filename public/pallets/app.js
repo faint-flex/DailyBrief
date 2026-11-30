@@ -342,7 +342,7 @@ async function readManifest(id, blob) {
     log({ status: 'ok', manifest: out.manifest || '', page: out.page || '', origin: out.origin || '', last: !!out.last, rows: out.rows.length, listed: out.listed || out.rows.length, pros: out.rows.map((r) => r.pro) });
     let added = 0;
     for (const r of out.rows) {
-      const row = { pro: r.pro, alt: r.alt || '', name: r.name, street: r.street, city: r.city, at: Date.now() };
+      const row = { pro: r.pro, alt: r.alt || '', name: r.name, street: r.street, city: r.city, ...(r.shipper ? { shipper: r.shipper } : {}), at: Date.now() };
       const i = state.pool.findIndex((p) => norm(p.pro) === norm(r.pro));
       if (i === -1) { state.pool.push(row); added += 1; } else state.pool[i] = row; // today's manifest wins
     }
@@ -1027,9 +1027,16 @@ function runStrip(d, current, scanned) {
       : scans ? '' : `<button class="rs-act" data-mark="${stripPick}">✓ Mark stop ${stripPick + 1} as here</button>`;
     panel = `<div class="rs-panel"><div class="rs-p-head">Stop ${stripPick + 1} of ${d.stops.length} · pro ${esc(s.pro)}</div>
       ${s.addr?.name ? `<div><b>${esc(s.addr.name)}</b><br>${esc(s.addr.street || '')}</div>` : '<div class="muted">No address saved</div>'}
+      ${shipperOf(s.pro) ? `<div class="rs-ship">From: ${esc(shipperOf(s.pro))}</div>` : ''}
+      ${s.addr?.near ? `<div class="rs-ship">⚠ Guess: manifest pro ${esc(s.addr.near)} is 1 digit off</div>` : ''}
       <div class="rs-p-status">${status}</div>${btn}<button class="rs-close" data-pick-close>Close</button></div>`;
   }
   return `<div class="run-strip">${boxes}</div><div class="rs-text">${have} of ${d.stops.length} scanned${missing.length ? ` · missing stop ${missing.join(', ')}` : ' · all here ✓'}</div>${panel}`;
+}
+/** The shipper for a pro#, from today's (or a recent) manifest row with that exact pro#. */
+function shipperOf(pro) {
+  const row = (state.pool || []).find((r) => sameRow(r, pro));
+  return row?.shipper || '';
 }
 function wireStrip(el, d) {
   el.querySelectorAll('[data-pick]').forEach((b) => { b.onclick = () => { const i = Number(b.dataset.pick); stripPick = stripPick === i ? null : i; render(); }; });
