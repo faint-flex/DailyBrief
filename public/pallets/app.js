@@ -85,6 +85,7 @@ let tab = 'stacks';
 let scanningId = null; // driver whose stack is being scanned
 let pendingMove = null; // { code, from } when a sheet is already on another stack
 let lastResult = null;
+let numAsk = null; // { driverId, index } of a stop circle tapped in the stack view, waiting for Yes
 let stripPick = null; // stop index tapped in the run strip on the pallet card
 
 const driverById = (id) => state.drivers.find((d) => d.id === id);
@@ -989,10 +990,33 @@ function renderStackScan() {
   $('stack-photo').disabled = reading;
   $('stack-photo').textContent = reading ? '⏳ Reading this stack photo… tap Done and keep going' : '📷 Photo of the whole stack · fill in addresses';
   const scannedPros = stopsStatus().scanned;
-  $('stack-stops').innerHTML = d.stops.map((s, i) => `<li><span class="num${scannedPros.has(norm(s.pro)) ? ' got' : ''}" title="${scannedPros.has(norm(s.pro)) ? 'Pallet scanned' : 'No pallet yet'}">${scannedPros.has(norm(s.pro)) ? '✓' : ''}${i + 1}</span><span class="pro"><button class="pro-edit" data-edit="${i}" aria-label="Edit pro number">${esc(s.pro)} <span class="pencil">✎</span></button>${addrHtml(s)}</span>${
+  const ask = numAsk && numAsk.driverId === d.id && d.stops[numAsk.index] ? numAsk.index : null;
+  $('stack-stops').innerHTML = d.stops.map((s, i) => {
+    const got = scannedPros.has(norm(s.pro));
+    const marked = state.pallets.some((p) => isMark(p) && norm(p.code) === norm(s.pro));
+    const confirm = ask === i
+      ? `<div class="num-ask">${marked ? `Undo the mark on stop ${i + 1}? Are you sure?` : `Mark stop ${i + 1} as here? Are you sure?`}
+        <span class="num-ask-btns"><button class="yes" data-yes="${i}">${marked ? '↩ Yes, undo' : '✓ Yes'}</button><button class="no" data-no>Cancel</button></span></div>`
+      : '';
+    return `<li${confirm ? ' class="asking"' : ''}><button class="num${got ? ' got' : ''}" data-num="${i}" aria-label="Stop ${i + 1}: ${got ? (marked ? 'marked off by hand' : 'pallet scanned') : 'no pallet yet, tap to mark'}">${got ? '✓' : ''}${i + 1}</button><span class="pro"><button class="pro-edit" data-edit="${i}" aria-label="Edit pro number">${esc(s.pro)} <span class="pencil">✎</span></button>${addrHtml(s)}</span>${
     s.photo ? `<img class="thumb" data-photo="${esc(s.pro)}" data-view="${esc(s.pro)}" alt="Address photo">`
       : `<button class="snap-sm" data-snap="${esc(s.pro)}" aria-label="Take address photo">📷</button>`
-  }<button class="x" data-i="${i}" aria-label="Remove">✕</button></li>`).reverse().join('');
+  }<button class="x" data-i="${i}" aria-label="Remove">✕</button>${confirm}</li>`;
+  }).reverse().join('');
+  $('stack-stops').querySelectorAll('[data-num]').forEach((b) => {
+    b.onclick = () => {
+      const i = Number(b.dataset.num);
+      const st = d.stops[i];
+      const marked = state.pallets.some((p) => isMark(p) && norm(p.code) === norm(st.pro));
+      if (scannedPros.has(norm(st.pro)) && !marked) { toast(`Stop ${i + 1} was scanned by barcode`); return; }
+      numAsk = ask === i ? null : { driverId: d.id, index: i };
+      render();
+    };
+  });
+  $('stack-stops').querySelectorAll('[data-no]').forEach((b) => { b.onclick = () => { numAsk = null; render(); }; });
+  $('stack-stops').querySelectorAll('[data-yes]').forEach((b) => {
+    b.onclick = () => { numAsk = null; toggleMark(d, Number(b.dataset.yes)); };
+  });
   $('stack-stops').querySelectorAll('[data-edit]').forEach((b) => { b.onclick = () => openEdit(d.id, Number(b.dataset.edit)); });
   $('stack-stops').querySelectorAll('[data-snap]').forEach((b) => { b.onclick = () => takePhoto(b.dataset.snap); });
   $('stack-stops').querySelectorAll('[data-view]').forEach((b) => { b.onclick = () => showPhoto(b.dataset.view); });
@@ -1037,6 +1061,20 @@ function runStrip(d, current, scanned) {
 function shipperOf(pro) {
   const row = (state.pool || []).find((r) => sameRow(r, pro));
   return row?.shipper || '';
+}
+/** Marks a stop off by hand, or takes the hand mark back off. */
+function toggleMark(d, i) {
+  const st = d.stops[i];
+  if (!st) return;
+  const marked = state.pallets.some((p) => isMark(p) && norm(p.code) === norm(st.pro));
+  if (marked) {
+    state.pallets = state.pallets.filter((p) => !(isMark(p) && norm(p.code) === norm(st.pro)));
+    toast(`Mark removed from stop ${i + 1}`);
+  } else {
+    state.pallets.push({ code: `${st.pro}${MARK}`, at: Date.now(), driverId: d.id, pro: st.pro });
+    toast(`Stop ${i + 1} marked off`);
+  }
+  save(); render();
 }
 function wireStrip(el, d) {
   el.querySelectorAll('[data-pick]').forEach((b) => { b.onclick = () => { const i = Number(b.dataset.pick); stripPick = stripPick === i ? null : i; render(); }; });

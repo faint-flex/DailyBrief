@@ -235,3 +235,11 @@ div.driver .meta { margin-left: 6px; }
 .rs-act.undo { background: #ffd166; }
 .rs-close { display: block; width: 100%; margin-top: 8px; padding: 8px; border: 1px solid rgba(255,255,255,.6); border-radius: 10px; background: transparent; color: #fff; font: inherit; }
 .rs-ship { margin-top: 6px; font-size: 16px; opacity: .95; }
+button.num { border: 0; color: inherit; font: inherit; font-weight: 800; cursor: pointer; }
+button.num:not(.got) { border: 2px dashed var(--muted, #8b949e); }
+ol.stops li.asking { flex-wrap: wrap; }
+.num-ask { flex-basis: 100%; margin-top: 8px; padding: 10px; border-radius: 10px; background: #2a2f37; font-weight: 700; font-size: 18px; }
+.num-ask-btns { display: flex; gap: 8px; margin-top: 8px; }
+.num-ask-btns button { flex: 1; padding: 12px; border: 0; border-radius: 10px; font: inherit; font-weight: 800; }
+.num-ask-btns .yes { background: #ffd166; color: #111; }
+.num-ask-btns .no { background: transparent; border: 1px solid #8b949e; color: inherit; }
