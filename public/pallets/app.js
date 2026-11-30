@@ -85,6 +85,7 @@ let tab = 'stacks';
 let scanningId = null; // driver whose stack is being scanned
 let pendingMove = null; // { code, from } when a sheet is already on another stack
 let lastResult = null;
+let stripPick = null; // stop index tapped in the run strip on the pallet card
 
 const driverById = (id) => state.drivers.find((d) => d.id === id);
 const colorOf = (d) => COLORS[d.colorIndex % COLORS.length];
@@ -341,7 +342,7 @@ async function readManifest(id, blob) {
     log({ status: 'ok', manifest: out.manifest || '', page: out.page || '', origin: out.origin || '', last: !!out.last, rows: out.rows.length, listed: out.listed || out.rows.length, pros: out.rows.map((r) => r.pro) });
     let added = 0;
     for (const r of out.rows) {
-      const row = { pro: r.pro, alt: r.alt || '', name: r.name, street: r.street, city: r.city, at: Date.now() };
+      const row = { pro: r.pro, alt: r.alt || '', name: r.name, street: r.street, city: r.city, ...(r.shipper ? { shipper: r.shipper } : {}), at: Date.now() };
       const i = state.pool.findIndex((p) => norm(p.pro) === norm(r.pro));
       if (i === -1) { state.pool.push(row); added += 1; } else state.pool[i] = row; // today's manifest wins
     }
@@ -794,6 +795,7 @@ function palletScan(code) {
     const key = norm(entry.pro);
     const count = state.pallets.filter((p) => p.pro && norm(p.pro) === key).length;
     lastResult = { ok: true, driverId: hit.driver.id, pro: entry.pro, code, count };
+    stripPick = null;
     good();
   } else {
     lastResult = { ok: false, code, addr: offRunAddress(state.pool, code) };
@@ -1003,13 +1005,56 @@ function renderStackScan() {
 
 // One box per stop on this run: ✓ = a pallet was scanned, empty = not yet. The
 // stop just scanned is outlined. A text line lists what is still missing, so it
-// never depends on colour.
+// never depends on colour. Tap a box to see that stop and mark it off by hand.
+// A hand mark is a pallet entry whose code is the pro# plus "✓" (norm drops the
+// ✓, so it matches the stop and syncs like a scan; the ✓ tells it apart).
+const MARK = '✓';
+const isMark = (p) => String(p.code).endsWith(MARK);
 function runStrip(d, current, scanned) {
   const got = d.stops.map((s) => scanned.has(norm(s.pro)));
   const have = got.filter(Boolean).length;
   const missing = got.map((g, i) => (g ? null : i + 1)).filter((n) => n !== null);
-  const boxes = got.map((g, i) => `<span class="rs-box${g ? ' got' : ''}${i === current ? ' cur' : ''}">${g ? '✓' : ''}${i + 1}</span>`).join('');
-  return `<div class="run-strip">${boxes}</div><div class="rs-text">${have} of ${d.stops.length} scanned${missing.length ? ` · missing stop ${missing.join(', ')}` : ' · all here ✓'}</div>`;
+  const boxes = got.map((g, i) => `<button class="rs-box${g ? ' got' : ''}${i === current ? ' cur' : ''}${i === stripPick ? ' pick' : ''}" data-pick="${i}" aria-label="Stop ${i + 1}${g ? ', pallet scanned' : ', no pallet yet'}">${g ? '✓' : ''}${i + 1}</button>`).join('');
+  let panel = '';
+  const s = stripPick !== null && d.stops[stripPick];
+  if (s) {
+    const mine = state.pallets.filter((p) => p.pro && norm(p.pro) === norm(s.pro));
+    const marks = mine.filter(isMark).length;
+    const scans = mine.length - marks;
+    const status = scans ? `✓ ${scans} pallet${scans > 1 ? 's' : ''} scanned` : marks ? '✓ Marked off by hand' : '○ No pallet yet';
+    const btn = marks
+      ? `<button class="rs-act undo" data-unmark="${stripPick}">↩ Undo mark</button>`
+      : scans ? '' : `<button class="rs-act" data-mark="${stripPick}">✓ Mark stop ${stripPick + 1} as here</button>`;
+    panel = `<div class="rs-panel"><div class="rs-p-head">Stop ${stripPick + 1} of ${d.stops.length} · pro ${esc(s.pro)}</div>
+      ${s.addr?.name ? `<div><b>${esc(s.addr.name)}</b><br>${esc(s.addr.street || '')}</div>` : '<div class="muted">No address saved</div>'}
+      ${shipperOf(s.pro) ? `<div class="rs-ship">From: ${esc(shipperOf(s.pro))}</div>` : ''}
+      ${s.addr?.near ? `<div class="rs-ship">⚠ Guess: manifest pro ${esc(s.addr.near)} is 1 digit off</div>` : ''}
+      <div class="rs-p-status">${status}</div>${btn}<button class="rs-close" data-pick-close>Close</button></div>`;
+  }
+  return `<div class="run-strip">${boxes}</div><div class="rs-text">${have} of ${d.stops.length} scanned${missing.length ? ` · missing stop ${missing.join(', ')}` : ' · all here ✓'}</div>${panel}`;
+}
+/** The shipper for a pro#, from today's (or a recent) manifest row with that exact pro#. */
+function shipperOf(pro) {
+  const row = (state.pool || []).find((r) => sameRow(r, pro));
+  return row?.shipper || '';
+}
+function wireStrip(el, d) {
+  el.querySelectorAll('[data-pick]').forEach((b) => { b.onclick = () => { const i = Number(b.dataset.pick); stripPick = stripPick === i ? null : i; render(); }; });
+  el.querySelectorAll('[data-pick-close]').forEach((b) => { b.onclick = () => { stripPick = null; render(); }; });
+  el.querySelectorAll('[data-mark]').forEach((b) => {
+    b.onclick = () => {
+      const s = d.stops[Number(b.dataset.mark)];
+      state.pallets.push({ code: `${s.pro}${MARK}`, at: Date.now(), driverId: d.id, pro: s.pro });
+      save(); toast(`Stop ${Number(b.dataset.mark) + 1} marked off`); render();
+    };
+  });
+  el.querySelectorAll('[data-unmark]').forEach((b) => {
+    b.onclick = () => {
+      const s = d.stops[Number(b.dataset.unmark)];
+      state.pallets = state.pallets.filter((p) => !(isMark(p) && norm(p.code) === norm(s.pro)));
+      save(); toast('Mark removed'); render();
+    };
+  });
 }
 function renderPallets(st) {
   const el = $('result');
@@ -1036,6 +1081,7 @@ function renderPallets(st) {
       ${d.stops[index] ? addrHtml(d.stops[index], true) : ''}
       ${d.stops[index]?.photo ? `<img class="r-photo" data-photo="${esc(d.stops[index].pro)}" data-view="${esc(d.stops[index].pro)}" alt="Address photo">` : ''}`;
     el.querySelectorAll('[data-view]').forEach((b) => { b.onclick = () => showPhoto(b.dataset.view); });
+    wireStrip(el, d);
     fillPhotos(el);
     wireRetry(el);
   } else {

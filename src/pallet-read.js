@@ -37,13 +37,13 @@ Answer with JSON only:
 Use "" for anything you cannot read.`;
 
 export const MANIFEST_PROMPT = `This is a photo of a printed LINE MANIFEST from a freight terminal. Each row (separated by dashed lines) is one shipment with:
-PRO # (a 7 to 9 digit number at the start of the row), CONSIGNEE NAME/CITY (company, street, city: this is who receives it, in or near Las Vegas), and SHIPPER NAME/CITY (ignore the shipper).
+PRO # (a 7 to 9 digit number at the start of the row), CONSIGNEE NAME/CITY (company, street, city: this is who receives it, in or near Las Vegas), and SHIPPER NAME/CITY (who sent it: put the shipper's company name and city in "shipper", like "ACME SUPPLY, PHOENIX AZ"; never use it as the consignee).
 Some rows are interline ("**I/L -"): the first line of the row may show a long line pro (10 to 11 digits) and a carrier code (letters), and the DDP pro (7 to 9 digits) is on the line under "**I/L -". Put the DDP pro in "pro" and the long line pro, if there is one, in "alt" (otherwise alt is ""). Never copy a number from these instructions: read every number from the photo. On those rows the consignee is still the company in the CONSIGNEE column (under CONSIGNEE NAME/CITY, next to the DDP pro). The carrier name printed at the top of the SHIPPER column (a trucking company such as SOUTHWESTERN MOTOR T or CROSSCOUNTRY FREIGHT) is never the consignee.
 Under each pro is "DEST" and a 3-letter terminal code (usually LAS, sometimes another like RNO): put that code in "dest". A row with another DEST code still goes in the list, with its own consignee and city.
 List EVERY row once, top to bottom. Do not invent rows.
 Also read the header at the top: the LINE MANIFEST# number, the PAGE number, and the ORIGIN TERMINAL city. Set "total" to true if the word TOTAL is printed below the last row with the piece and weight totals (that makes it the last page of that manifest), otherwise false.
 Answer with JSON only:
-{"manifest": "475682", "page": "1", "origin": "PHOENIX", "total": true, "rows": [{"pro": "5252550", "alt": "", "dest": "LAS", "name": "VIP TRANSPORT", "street": "6425 S JONES BLVD #1", "city": "LAS VEGAS"}]}
+{"manifest": "475682", "page": "1", "origin": "PHOENIX", "total": true, "rows": [{"pro": "5252550", "alt": "", "dest": "LAS", "name": "VIP TRANSPORT", "street": "6425 S JONES BLVD #1", "city": "LAS VEGAS", "shipper": "ACME SUPPLY, PHOENIX AZ"}]}
 Use "" for anything you cannot read.`;
 
 /** The header of a manifest page: manifest#, page#, origin, and whether it is the last page (TOTAL line). */
@@ -77,6 +77,8 @@ export function parseManifest(text) {
     const dest = clean(x?.dest).toUpperCase().replace(/[^A-Z]/g, '').slice(0, 3);
     if (dest && dest !== 'LAS') row.dest = dest;
     else if (!isLocal(row)) continue;
+    const shipper = clean(typeof x?.shipper === 'object' ? [x.shipper?.name, x.shipper?.city].filter(Boolean).join(', ') : x?.shipper).slice(0, 60);
+    if (shipper && shipper.toUpperCase() !== row.name.toUpperCase()) row.shipper = shipper;
     if (!seen.has(row.pro)) seen.set(row.pro, row);
   }
   return seen.size ? [...seen.values()] : null;
@@ -202,7 +204,7 @@ export async function handlePalletRead(request, env) {
             { type: 'image_url', image_url: { url: image } },
           ],
         }],
-        max_tokens: manifest || stack ? 2500 : 200,
+        max_tokens: manifest ? 3000 : stack ? 2500 : 200,
         temperature: 0,
       });
       const text = answerText(out);

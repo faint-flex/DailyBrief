@@ -107,3 +107,10 @@ test('an off-run pallet one digit off the manifest gets no borrowed address', as
   assert.equal(offRunAddress(pool, '00636281600').name, 'FAMOUS NAMES'); // pro inside extra characters
   assert.equal(offRunAddress(pool, '111111111'), null);
 });
+
+test('a hand mark (pro# + ✓) matches its stop like a scan', async () => {
+  const { findStop } = await import('../public/pallets/match.js');
+  assert.equal(norm('6360001✓'), '6360001');
+  const drv = [{ id: 'l', name: 'Leo', stops: [{ pro: '006360000' }, { pro: '006360001' }] }];
+  assert.equal(findStop(drv, '6360001✓').index, 1);
+});

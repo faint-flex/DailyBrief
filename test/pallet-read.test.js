@@ -103,3 +103,13 @@ test('an interline row with pro and line pro swapped is put right', async () => 
   assert.equal(rows[0].pro, '980005646');
   assert.equal(rows[0].alt, '00277715130');
 });
+
+test('a manifest row keeps its shipper', async () => {
+  const { parseManifest } = await import('../src/pallet-read.js');
+  const rows = parseManifest(JSON.stringify({ rows: [
+    { pro: '5252550', name: 'VIP TRANSPORT', street: '6425 S JONES BLVD #1', city: 'LAS VEGAS', shipper: 'ACME SUPPLY, PHOENIX AZ' },
+    { pro: '5252551', name: 'HASA', street: '1 A ST', city: 'HENDERSON NV', shipper: { name: 'POOL CO', city: 'TEMPE AZ' } },
+    { pro: '5252552', name: 'TOTAL', street: '5 B ST', city: 'LAS VEGAS' },
+  ] }));
+  assert.deepEqual(rows.map((r) => r.shipper), ['ACME SUPPLY, PHOENIX AZ', 'POOL CO, TEMPE AZ', undefined]);
+});
