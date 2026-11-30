@@ -114,6 +114,26 @@ export function poolMatch(pool, pro) {
   return near.length === 1 ? near[0] : null;
 }
 
+/** True when the manifest row is for exactly this pro# (or its interline pro), not a near miss. */
+export function sameRow(row, pro) {
+  const key = norm(pro);
+  return !!row && (norm(row.pro) === key || (!!row.alt && norm(row.alt) === key));
+}
+
+/**
+ * The manifest row for a pallet that matched no stop: exact (pro or interline pro),
+ * or a sticker that holds the pro# inside extra characters. Never a one-digit-off
+ * row: a near miss is a different pro# that is not on the manifest, so it gets no
+ * borrowed address. Returns the row or null.
+ */
+export function offRunAddress(pool, code) {
+  const key = norm(code);
+  const exact = (pool || []).find((r) => sameRow(r, key));
+  if (exact) return exact;
+  const loose = (pool || []).filter((r) => [r.pro, r.alt].some((v) => v && norm(v).length >= 6 && (key.startsWith(norm(v)) || key.endsWith(norm(v)))));
+  return loose.length === 1 ? loose[0] : null;
+}
+
 /**
  * Address lookup by pro# for the Stops tab: every manifest row and every stop that
  * has an address. Best first: exact (or the interline pro), then one digit off,
