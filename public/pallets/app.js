@@ -977,7 +977,8 @@ function renderStackScan() {
   if (!d) { scanningId = null; return; }
   const [c] = colorOf(d);
   $('stack-head').style.background = c;
-  $('stack-head').innerHTML = `${esc(d.name)} · Run ${d.run || 1}<small>${d.stops.length} stop${d.stops.length === 1 ? '' : 's'} scanned</small>`;
+  const palletsIn = d.stops.filter((s) => stopsStatus().scanned.has(norm(s.pro))).length;
+  $('stack-head').innerHTML = `${esc(d.name)} · Run ${d.run || 1}<small>${d.stops.length} sheet${d.stops.length === 1 ? '' : 's'} · ${palletsIn} of ${d.stops.length} pallets scanned ✓</small>`;
   $('stack-hint').textContent = d.stops.length
     ? 'Keep going down the stack. Next sheet is stop ' + (d.stops.length + 1) + '.'
     : 'Scan the TOP sheet first. That is stop 1.';
@@ -985,7 +986,8 @@ function renderStackScan() {
   const reading = readingStacks.has(d.id);
   $('stack-photo').disabled = reading;
   $('stack-photo').textContent = reading ? '⏳ Reading this stack photo… tap Done and keep going' : '📷 Photo of the whole stack · fill in addresses';
-  $('stack-stops').innerHTML = d.stops.map((s, i) => `<li><span class="num">${i + 1}</span><span class="pro"><button class="pro-edit" data-edit="${i}" aria-label="Edit pro number">${esc(s.pro)} <span class="pencil">✎</span></button>${addrHtml(s)}</span>${
+  const scannedPros = stopsStatus().scanned;
+  $('stack-stops').innerHTML = d.stops.map((s, i) => `<li><span class="num${scannedPros.has(norm(s.pro)) ? ' got' : ''}" title="${scannedPros.has(norm(s.pro)) ? 'Pallet scanned' : 'No pallet yet'}">${scannedPros.has(norm(s.pro)) ? '✓' : ''}${i + 1}</span><span class="pro"><button class="pro-edit" data-edit="${i}" aria-label="Edit pro number">${esc(s.pro)} <span class="pencil">✎</span></button>${addrHtml(s)}</span>${
     s.photo ? `<img class="thumb" data-photo="${esc(s.pro)}" data-view="${esc(s.pro)}" alt="Address photo">`
       : `<button class="snap-sm" data-snap="${esc(s.pro)}" aria-label="Take address photo">📷</button>`
   }<button class="x" data-i="${i}" aria-label="Remove">✕</button></li>`).reverse().join('');
@@ -999,6 +1001,16 @@ function renderStackScan() {
   });
 }
 
+// One box per stop on this run: ✓ = a pallet was scanned, empty = not yet. The
+// stop just scanned is outlined. A text line lists what is still missing, so it
+// never depends on colour.
+function runStrip(d, current, scanned) {
+  const got = d.stops.map((s) => scanned.has(norm(s.pro)));
+  const have = got.filter(Boolean).length;
+  const missing = got.map((g, i) => (g ? null : i + 1)).filter((n) => n !== null);
+  const boxes = got.map((g, i) => `<span class="rs-box${g ? ' got' : ''}${i === current ? ' cur' : ''}">${g ? '✓' : ''}${i + 1}</span>`).join('');
+  return `<div class="run-strip">${boxes}</div><div class="rs-text">${have} of ${d.stops.length} scanned${missing.length ? ` · missing stop ${missing.join(', ')}` : ' · all here ✓'}</div>`;
+}
 function renderPallets(st) {
   const el = $('result');
   const r = lastResult;
@@ -1020,6 +1032,7 @@ function renderPallets(st) {
       <div class="r-big">Stop ${info.stop} of ${info.total}</div>
       <div class="r-mid">${info.where}</div>
       <div class="r-small">${esc(r.code)}${r.count > 1 ? ` · pallet #${r.count} for this pro` : ''}</div>
+      ${runStrip(d, index, st.scanned)}
       ${d.stops[index] ? addrHtml(d.stops[index], true) : ''}
       ${d.stops[index]?.photo ? `<img class="r-photo" data-photo="${esc(d.stops[index].pro)}" data-view="${esc(d.stops[index].pro)}" alt="Address photo">` : ''}`;
     el.querySelectorAll('[data-view]').forEach((b) => { b.onclick = () => showPhoto(b.dataset.view); });
