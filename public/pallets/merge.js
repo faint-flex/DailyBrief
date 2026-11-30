@@ -8,6 +8,8 @@
 // - Drivers (one stack = one run) merge by id; the most recent edit (rev) wins.
 // - Pallet scans are added from both phones; pool rows merge by pro#, newest wins.
 // - gone remembers deleted stacks and cleared pallets, so they stay deleted.
+// - received maps pro# -> when its pallet was first scanned. It carries over between
+//   days like the pool, so a pallet held over to tomorrow says when it came in.
 import { norm } from './match.js';
 
 const DAY = 86400000;
@@ -15,6 +17,18 @@ const SAME_SHIFT = 12 * 3600000;
 const POOL_DAYS = 8; // the phone keeps 7 days; a day of slack
 
 export const palletKey = (p) => `${p.at}-${p.code}`;
+
+/** pro# -> first scan time, earliest wins, older than `cutoff` dropped. */
+export function mergeReceived(a = {}, b = {}, cutoff = 0) {
+  const out = {};
+  for (const src of [a, b]) {
+    for (const [k, t] of Object.entries(src || {})) {
+      if (typeof t !== 'number' || t < cutoff) continue;
+      if (!(k in out) || t < out[k]) out[k] = t;
+    }
+  }
+  return Object.fromEntries(Object.keys(out).sort().map((k) => [k, out[k]]));
+}
 
 function mergePool(a = [], b = []) {
   const byPro = new Map();
@@ -41,6 +55,7 @@ export function shareable(s) {
     pool: s.pool || [],
     pages: s.pages || [],
     gone: s.gone || {},
+    received: s.received || {},
   };
 }
 
@@ -49,9 +64,10 @@ export function mergeDocs(a, b) {
   const startedAt = Math.max(a.startedAt, b.startedAt);
   const cutoff = startedAt - POOL_DAYS * DAY;
   const pool = mergePool(a.pool, b.pool).filter((r) => !r.at || r.at >= cutoff);
+  const received = mergeReceived(a.received, b.received, cutoff);
   if (Math.abs(a.startedAt - b.startedAt) > SAME_SHIFT) {
     const newer = b.startedAt > a.startedAt ? b : a;
-    return { ...mergeDocs(newer, newer), pool };
+    return { ...mergeDocs(newer, newer), pool, received };
   }
   const gone = { ...a.gone };
   for (const [k, v] of Object.entries(b.gone)) gone[k] = Math.max(gone[k] || 0, v);
@@ -73,7 +89,7 @@ export function mergeDocs(a, b) {
   for (const p of [...a.pages, ...b.pages]) if (!pages.has(p.id) || (p.at || 0) > (pages.get(p.id).at || 0)) pages.set(p.id, p);
   const keptPages = [...pages.values()].sort((x, y) => (x.at || 0) - (y.at || 0) || String(x.id).localeCompare(String(y.id)));
 
-  return { startedAt, drivers: keptDrivers, pallets: keptPallets, pool, pages: keptPages, gone };
+  return { startedAt, drivers: keptDrivers, pallets: keptPallets, pool, pages: keptPages, gone, received };
 }
 
 /** One fixed form, so two copies with the same content compare equal. */

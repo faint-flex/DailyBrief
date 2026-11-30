@@ -3,7 +3,7 @@
 // Everything is kept on this phone (localStorage). Works with a Bluetooth
 // scanner (it types like a keyboard and presses Enter) or the phone camera.
 import { norm, findStop, findExact, loadInfo, pairSheets, nearlySame, poolMatch, sameRow, offRunAddress, lookupAddress, addressBook } from './match.js';
-import { mergeDocs, canon, palletKey } from './merge.js';
+import { mergeDocs, mergeReceived, canon, palletKey } from './merge.js';
 import { putPhoto, photoUrl, photoBlob, deletePhoto, clearPhotos, shrink } from './photos.js';
 
 const KEY = 'pallet-router-v1';
@@ -23,8 +23,8 @@ const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&
 const timeOf = (t) => new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 
 // ---------- state ----------
-function blank(pool = []) {
-  return { pool, pages: [], gone: {}, startedAt: Date.now(), drivers: [], pallets: [], recentNames: load()?.recentNames || [] };
+function blank(pool = [], received = {}) {
+  return { pool, received, pages: [], gone: {}, startedAt: Date.now(), drivers: [], pallets: [], recentNames: load()?.recentNames || [] };
 }
 const KEEP_DAYS = 7;
 // Addresses carry over between days by pro#: freight from yesterday's manifest can
@@ -50,6 +50,9 @@ let state = load() || blank();
 state.pool = state.pool || [];
 state.gone = state.gone || {};
 state.pages = state.pages || [];
+state.received = state.received || {};
+// Pallets scanned before this was added count as received when they were scanned.
+for (const p of state.pallets) { const k = norm(p.pro || p.code); if (k && !String(p.code).endsWith('✓') && !(k in state.received)) state.received[k] = p.at; }
 for (const r of state.pool) if (!r.at) r.at = state.startedAt || Date.now();
 for (const d of state.drivers) if (rosterIndex(d.name) >= 0) d.colorIndex = rosterIndex(d.name); // keep roster colors fixed
 // Stamps each stack with the time of its last change (rev), and remembers deleted
@@ -670,13 +673,13 @@ $('stack-delete').onclick = () => {
 
 let newDayArmed = 0;
 $('new-day').onclick = () => {
-  if (Date.now() - newDayArmed > 3000) { newDayArmed = Date.now(); $('new-day').textContent = 'Tap again to clear stacks and pallets (addresses are kept)'; return; }
+  if (Date.now() - newDayArmed > 3000) { newDayArmed = Date.now(); $('new-day').textContent = 'Tap again to clear stacks and pallets (addresses and held-over pallets are kept)'; return; }
   // Mark today's stacks and pallets as cleared, so a shared phone doesn't bring them back.
   const now = Date.now();
   const gone = Object.fromEntries(Object.entries(state.gone || {}).filter(([, t]) => now - t < 2 * 86400000));
   for (const d of state.drivers) gone[`d:${d.id}`] = now;
   for (const p of state.pallets) gone[`p:${palletKey(p)}`] = now;
-  state = blank(carryPool()); state.gone = gone; remember(); save(); lastResult = null; clearPhotos().catch(() => {}); render(); toast('New day started');
+  state = blank(carryPool(), mergeReceived(state.received, {}, now - KEEP_DAYS * 86400000)); state.gone = gone; remember(); save(); lastResult = null; clearPhotos().catch(() => {}); render(); toast('New day started');
 };
 
 // ---------- sharing: two phones, one day ----------
@@ -791,15 +794,20 @@ function palletScan(code) {
   const hit = findStop(state.drivers, code);
   const entry = { code, at: Date.now(), driverId: hit?.driver.id || null, pro: hit ? hit.driver.stops[hit.index].pro : null };
   state.pallets.push(entry);
+  // Remember when this pro# first came off a truck. If that was before today, it was held over.
+  const rk = norm(entry.pro || code);
+  const firstAt = state.received[rk];
+  if (!firstAt) state.received[rk] = entry.at;
+  const heldSince = firstAt && firstAt < state.startedAt ? firstAt : null;
   save();
   if (hit) {
     const key = norm(entry.pro);
     const count = state.pallets.filter((p) => p.pro && norm(p.pro) === key).length;
-    lastResult = { ok: true, driverId: hit.driver.id, pro: entry.pro, code, count };
+    lastResult = { ok: true, driverId: hit.driver.id, pro: entry.pro, code, count, heldSince };
     stripPick = null;
     good();
   } else {
-    lastResult = { ok: false, code, addr: offRunAddress(state.pool, code) };
+    lastResult = { ok: false, code, addr: offRunAddress(state.pool, code), heldSince };
     bad();
   }
   render();
@@ -1094,6 +1102,12 @@ function wireStrip(el, d) {
     };
   });
 }
+/** "Received Mon 11/30" for a pallet that first came off a truck on an earlier day. */
+function heldHtml(r) {
+  if (!r.heldSince) return '';
+  const day = new Date(r.heldSince).toLocaleDateString([], { weekday: 'short', month: 'numeric', day: 'numeric' });
+  return `<div class="r-held">📦 HELD OVER · received ${esc(day)}</div>`;
+}
 function renderPallets(st) {
   const el = $('result');
   const r = lastResult;
@@ -1112,6 +1126,7 @@ function renderPallets(st) {
     el.style.background = c;
     el.innerHTML = `<div class="r-color">${cname}</div><div class="r-name">${esc(d.name)}</div>
       ${multiRun(d) ? `<div class="r-run">RUN ${d.run || 1}</div>` : ''}
+      ${heldHtml(r)}
       <div class="r-big">Stop ${info.stop} of ${info.total}</div>
       <div class="r-mid">${info.where}</div>
       <div class="r-small">${esc(r.code)}${r.count > 1 ? ` · pallet #${r.count} for this pro` : ''}</div>
@@ -1126,7 +1141,7 @@ function renderPallets(st) {
     el.className = 'result bad r-pop';
     el.style.background = '';
     const a = r.addr;
-    el.innerHTML = `<div class="r-big">✕ NOT ON A RUN</div><div class="r-mid">${esc(r.code)}</div>${a
+    el.innerHTML = `<div class="r-big">✕ NOT ON A RUN</div><div class="r-mid">${esc(r.code)}</div>${heldHtml(r)}${a
       ? `<div class="r-addr"><b>${esc(a.name)}</b><br>${esc(a.street || '')}<br>${esc(a.city || '')}</div><div class="r-small">Address from the manifest${a.at ? ` (${new Date(a.at).toLocaleDateString([], { weekday: 'short', month: 'numeric', day: 'numeric' })})` : ''}${a.pro && norm(a.pro) !== norm(r.code) ? ` · pro ${esc(a.pro)}` : ''}</div>`
       : '<div class="r-guess">⚠ NOT ON ANY MANIFEST</div><div class="r-small">This pro# is on no manifest you scanned. Set it aside and check the paperwork.</div>'}`;
   }

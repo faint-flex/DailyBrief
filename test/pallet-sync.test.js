@@ -85,3 +85,13 @@ test('manifest pages from both phones are listed, newest read of a page wins', (
   const m = mergeDocs(a, b);
   assert.deepEqual(m.pages.map((p) => `${p.id}:${p.status}`), ['m1:ok', 'm2:ok']);
 });
+
+test('received pallets carry over to the next day and keep the earliest time', async () => {
+  const { mergeDocs } = await import('../public/pallets/merge.js');
+  const old = day({ startedAt: T - 86400000, received: { 6372502: T - 86400000 + 5, 1111111: T - 20 * 86400000 } });
+  const now = day({ received: { 6372502: T + 9, 2222222: T + 1 } });
+  const m = mergeDocs(old, now);
+  assert.equal(m.received['6372502'], T - 86400000 + 5);
+  assert.equal(m.received['2222222'], T + 1);
+  assert.equal(m.received['1111111'], undefined); // older than a week
+});
