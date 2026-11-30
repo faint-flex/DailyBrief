@@ -95,6 +95,7 @@ ol.stops li, ol.recent li {
 .r-big { font-size: 40px; font-weight: 900; }
 .r-mid { font-size: 22px; font-weight: 700; margin-top: 6px; }
 .r-small { font-size: 16px; opacity: .9; margin-top: 10px; }
+.r-guess { margin-top: 12px; font-size: 18px; font-weight: 800; color: #111; background: #ffd166; border-radius: 10px; padding: 6px 10px; }
 .r-pop { animation: pop .25s ease-out; }
 @keyframes pop { from { transform: scale(.96); opacity: .6; } to { transform: none; opacity: 1; } }
 

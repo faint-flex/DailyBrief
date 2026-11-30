@@ -98,3 +98,12 @@ test('a DR suffix on a pro# still matches the manifest', async () => {
   assert.equal(norm('SHEET1'), 'SHEET1');
   assert.equal(norm('ABC'), 'ABC');
 });
+
+test('an off-run pallet one digit off the manifest gets no borrowed address', async () => {
+  const { offRunAddress } = await import('../public/pallets/match.js');
+  const pool = [{ pro: '6362816', name: 'FAMOUS NAMES', street: '3330 WEST HACIENDA', city: 'LAS VEGAS' }];
+  assert.equal(offRunAddress(pool, '006362886'), null); // real case 11-30: not on any manifest
+  assert.equal(offRunAddress(pool, '006362816').name, 'FAMOUS NAMES');
+  assert.equal(offRunAddress(pool, '00636281600').name, 'FAMOUS NAMES'); // pro inside extra characters
+  assert.equal(offRunAddress(pool, '111111111'), null);
+});
