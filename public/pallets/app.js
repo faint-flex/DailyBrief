@@ -788,7 +788,16 @@ function takeRemote(doc, quiet = false) {
   const seen = palletKeys(before);
   const fresh = state.pallets.filter((p) => !seen.has(String(p.code)) && !String(p.code).endsWith(MARK))
     .sort((a, b) => (a.at || 0) - (b.at || 0)).pop();
-  if (fresh && tab === 'pallets') { showRemotePallet(fresh); return; }
+  // Pop it up even when this phone sits on another tab or has the camera open waiting
+  // for the next pallet (the camera covers the card). Not while a stack is being
+  // scanned or a sheet / photo is open: that would lose what this phone is doing.
+  const busy = !!scanningId || [...document.querySelectorAll('.sheet, #viewer')].some((el) => !el.hidden);
+  if (fresh && !busy) {
+    if (!$('camera').hidden) stopCamera();
+    if (tab !== 'pallets') { tab = 'pallets'; }
+    showRemotePallet(fresh);
+    return;
+  }
   if (tab === 'pallets') return; // no toast over the big card: marks show in its stop boxes
   const news = remoteNews(before, state);
   if (news) { tone(660, 120, 0, 'sine'); buzz(60); toast(news, 5000); }
