@@ -788,7 +788,16 @@ function takeRemote(doc, quiet = false) {
   const seen = palletKeys(before);
   const fresh = state.pallets.filter((p) => !seen.has(String(p.code)) && !String(p.code).endsWith(MARK))
     .sort((a, b) => (a.at || 0) - (b.at || 0)).pop();
-  if (fresh && tab === 'pallets') { showRemotePallet(fresh); return; }
+  // Pop it up even when this phone sits on another tab or has the camera open waiting
+  // for the next pallet (the camera covers the card). Not while a stack is being
+  // scanned or a sheet / photo is open: that would lose what this phone is doing.
+  const busy = !!scanningId || [...document.querySelectorAll('.sheet, #viewer')].some((el) => !el.hidden);
+  if (fresh && !busy) {
+    if (!$('camera').hidden) stopCamera();
+    if (tab !== 'pallets') { tab = 'pallets'; }
+    showRemotePallet(fresh);
+    return;
+  }
   if (tab === 'pallets') return; // no toast over the big card: marks show in its stop boxes
   const news = remoteNews(before, state);
   if (news) { tone(660, 120, 0, 'sine'); buzz(60); toast(news, 5000); }
@@ -1313,6 +1322,30 @@ function rematch() {
   }
   if (changed) save();
 }
+
+// A phone that keeps the page open (a browser tab, or the home-screen app) never
+// reloads by itself, so it kept running old code after an update. Check the app's
+// version (ETag) every minute and on return to the app; when it changed, reload
+// once nothing is open. Everything is saved, so a reload loses nothing.
+let appTag = '';
+let updateReady = false;
+async function checkUpdate() {
+  try {
+    const res = await fetch('/pallets/app.js', { method: 'HEAD', cache: 'no-store' });
+    const tag = res.headers.get('etag') || res.headers.get('last-modified') || '';
+    if (!tag) return;
+    if (!appTag) appTag = tag;
+    else if (tag !== appTag) updateReady = true;
+  } catch { /* offline: try later */ }
+  if (updateReady) reloadIfIdle();
+}
+function reloadIfIdle() {
+  const busy = [...document.querySelectorAll('.sheet, #viewer, #camera')].some((el) => !el.hidden) || readingManifests > 0 || readingStacks.size > 0 || !!scanningId;
+  if (!busy) location.reload();
+}
+checkUpdate();
+setInterval(() => { if (document.visibilityState === 'visible') checkUpdate(); }, 60000);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') checkUpdate(); });
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/pallets/sw.js', { scope: '/pallets/' }).catch(() => {});
 keepAwake();
