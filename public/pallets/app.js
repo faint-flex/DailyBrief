@@ -1182,6 +1182,14 @@ function heldHtml(r) {
   const day = new Date(r.heldSince).toLocaleDateString([], { weekday: 'short', month: 'numeric', day: 'numeric' });
   return `<div class="r-held">📦 HELD OVER · received ${esc(day)}</div>`;
 }
+// Where this pallet goes, right under the stop number: the stop's address, else the
+// manifest row for exactly this pro#, else a nudge to take the manifest photo.
+function palletAddr(stop, r) {
+  if (stop?.addr) return addrHtml(stop, true);
+  const row = (state.pool || []).find((x) => sameRow(x, r.pro) || sameRow(x, r.code));
+  if (row) return addrHtml({ pro: r.pro, addr: { name: row.name, street: row.street, city: row.city, from: 'manifest' } }, true);
+  return '<div class="r-addr muted">No address yet: take the manifest photo for this run</div>';
+}
 function renderPallets(st) {
   const el = $('result');
   const r = lastResult;
@@ -1203,9 +1211,9 @@ function renderPallets(st) {
       ${heldHtml(r)}
       <div class="r-big">Stop ${info.stop} of ${info.total}</div>
       <div class="r-mid">${info.where}</div>
+      ${palletAddr(d.stops[index], r)}
       <div class="r-small">${esc(r.code)}${r.count > 1 ? ` · pallet #${r.count} for this pro` : ''}</div>
       ${runStrip(d, index, st.scanned)}
-      ${d.stops[index] ? addrHtml(d.stops[index], true) : ''}
       ${d.stops[index]?.photo ? `<img class="r-photo" data-photo="${esc(d.stops[index].pro)}" data-view="${esc(d.stops[index].pro)}" alt="Address photo">` : ''}`;
     el.querySelectorAll('[data-view]').forEach((b) => { b.onclick = () => showPhoto(b.dataset.view); });
     wireStrip(el, d);
