@@ -37,7 +37,7 @@ Answer with JSON only:
 Use "" for anything you cannot read.`;
 
 export const MANIFEST_PROMPT = `This is a photo of a printed LINE MANIFEST from a freight terminal. Each row (separated by dashed lines) is one shipment with:
-PRO # (a 7 to 9 digit number at the start of the row), CONSIGNEE NAME/CITY (company, street, city: this is who receives it, in or near Las Vegas), and SHIPPER NAME/CITY (who sent it: put the shipper's company name and city in "shipper", like "ACME SUPPLY, PHOENIX AZ"; never use it as the consignee).
+PRO # (a 7 to 9 digit number at the start of the row), PIECES (the number in the PIECES column on that row: put it in "pieces"), CONSIGNEE NAME/CITY (company, street, city: this is who receives it, in or near Las Vegas), and SHIPPER NAME/CITY (who sent it: put the shipper's company name and city in "shipper", like "ACME SUPPLY, PHOENIX AZ"; never use it as the consignee).
 Some rows are interline ("**I/L -"): the first line of the row may show a long line pro (10 to 11 digits) and a carrier code (letters), and the DDP pro (7 to 9 digits) is on the line under "**I/L -". Put the DDP pro in "pro" and the long line pro, if there is one, in "alt" (otherwise alt is ""). Never copy a number from these instructions: read every number from the photo. On those rows the consignee is still the company in the CONSIGNEE column (under CONSIGNEE NAME/CITY, next to the DDP pro). The carrier name printed at the top of the SHIPPER column (a trucking company such as SOUTHWESTERN MOTOR T or CROSSCOUNTRY FREIGHT) is never the consignee.
 Under each pro is "DEST" and a 3-letter terminal code (usually LAS, sometimes another like RNO): put that code in "dest". A row with another DEST code still goes in the list, with its own consignee and city.
 List EVERY row once, top to bottom. Do not invent rows.
@@ -45,7 +45,7 @@ Also read the header at the top: the LINE MANIFEST# number, the PAGE number, and
 The last page can hold only the header and the TOTAL line, with no shipment rows at all, followed by DRIVER SIGN, DATE, SEAL NO and MILES lines. Then "rows" is [] and "total" is true.
 Read only the dark, sharp printed text. Very faint, washed-out text showing through the paper from the sheet underneath is NOT on this page: never read rows from it.
 Answer with JSON only:
-{"manifest": "475682", "page": "1", "origin": "PHOENIX", "total": true, "pieces": "34", "weight": "5210", "rows": [{"pro": "5252550", "alt": "", "dest": "LAS", "name": "VIP TRANSPORT", "street": "6425 S JONES BLVD #1", "city": "LAS VEGAS", "shipper": "ACME SUPPLY, PHOENIX AZ"}]}
+{"manifest": "475682", "page": "1", "origin": "PHOENIX", "total": true, "pieces": "34", "weight": "5210", "rows": [{"pro": "5252550", "alt": "", "dest": "LAS", "pieces": "3", "name": "VIP TRANSPORT", "street": "6425 S JONES BLVD #1", "city": "LAS VEGAS", "shipper": "ACME SUPPLY, PHOENIX AZ"}]}
 Use "" for anything you cannot read.`;
 
 /** The header of a manifest page: manifest#, page#, origin, and whether it is the last page (TOTAL line). */
@@ -56,6 +56,8 @@ export function parseManifestHeader(text) {
   const num = (v) => String(v ?? '').replace(/\D/g, '').replace(/^0+(?=\d)/, '').slice(0, 12);
   const total = o.total === true || String(o.total).toLowerCase() === 'true';
   const h = { manifest: num(o.manifest), page: num(o.page).slice(0, 3), origin: clean(o.origin).slice(0, 40), last: total, listed: Array.isArray(o.rows) ? o.rows.length : 0 };
+  // Pieces on every row the model listed (before any row is dropped), to check against the TOTAL.
+  if (Array.isArray(o.rows) && o.rows.every((r) => num(r?.pieces))) h.rowPieces = o.rows.reduce((n, r) => n + Number(num(r.pieces)), 0);
   if (total) {
     const pieces = num(o.pieces).slice(0, 6);
     const weight = num(o.weight).slice(0, 7);

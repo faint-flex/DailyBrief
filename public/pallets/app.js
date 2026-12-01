@@ -343,7 +343,7 @@ async function readManifest(id, blob) {
     const res = await fetch('/pallets/read', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ image, mode: 'manifest' }) });
     const out = await res.json().catch(() => ({}));
     if (!res.ok || !Array.isArray(out.rows)) throw new Error(out.error || 'no rows');
-    log({ status: 'ok', manifest: out.manifest || '', page: out.page || '', origin: out.origin || '', last: !!out.last, rows: out.rows.length, listed: out.listed || out.rows.length, pros: out.rows.map((r) => r.pro), ...(out.pieces ? { pieces: out.pieces } : {}), ...(out.weight ? { weight: out.weight } : {}) });
+    log({ status: 'ok', manifest: out.manifest || '', page: out.page || '', origin: out.origin || '', last: !!out.last, rows: out.rows.length, listed: out.listed || out.rows.length, pros: out.rows.map((r) => r.pro), ...(out.pieces ? { pieces: out.pieces } : {}), ...(out.weight ? { weight: out.weight } : {}), ...(Number.isFinite(out.rowPieces) ? { rowPieces: out.rowPieces } : {}) });
     if (!out.rows.length) { save(); good(); toast(`Manifest ${out.manifest} page ${out.page || '?'}: TOTAL page, last page confirmed.${out.unsure ? ' If this page has stops on it, retake it.' : ''}`); return; }
     let added = 0;
     for (const r of out.rows) {
@@ -394,9 +394,16 @@ function renderPages() {
     if (missing.length) notes.push(`<span class="bad-t">⚠ Missing page ${missing.join(', ')}</span>`);
     if (!hasLast) notes.push('<span class="muted">Last page (TOTAL) not confirmed: check the paper</span>');
     const tot = list.find((p) => p.last && (p.pieces || p.weight));
+    let short = false;
+    if (tot?.pieces && !missing.length && list.every((p) => Number.isFinite(p.rowPieces))) {
+      const byPage = new Map(list.map((p) => [p.page, p.rowPieces])); // a page scanned twice counts once
+      const sum = [...byPage.values()].reduce((n, x) => n + x, 0);
+      if (sum === Number(tot.pieces)) notes.push('<span class="ok">✓ Pieces match TOTAL</span>');
+      else { short = true; notes.push(`<span class="bad-t">⚠ Check: pages add to ${sum} pieces, TOTAL says ${esc(tot.pieces)}. A row may be missing: tap each page and count.</span>`); }
+    }
     if (tot) notes.push(`<span class="muted">TOTAL ${tot.pieces ? `${esc(tot.pieces)} pcs` : ''}${tot.pieces && tot.weight ? ' · ' : ''}${tot.weight ? `${esc(tot.weight)} lb` : ''}</span>`);
     if (dupes.length) notes.push(`<span class="muted">Page ${[...new Set(dupes)].join(', ')} scanned twice</span>`);
-    if (!missing.length && hasLast) notes.unshift('<span class="ok">✓ All pages</span>');
+    if (!missing.length && hasLast && !short) notes.unshift('<span class="ok">✓ All pages</span>');
     out.push(`<div class="mf"><div class="mf-top"><b>Manifest ${esc(num)}</b>${list[0].origin ? ` <span class="muted">· ${esc(list[0].origin)}</span>` : ''}</div><div class="mf-pages">${list.map(chip).join('')}</div><div class="mf-notes">${notes.join(' · ')}</div></div>`);
   }
   if (loose.length) out.push(`<div class="mf"><div class="mf-top"><b>${loose.some((p) => p.status === 'ok') ? 'Header not read' : 'Photos'}</b></div><div class="mf-pages">${loose.map(chip).join('')}</div></div>`);
@@ -410,7 +417,7 @@ function showPage(id) {
   photoUrl(id).then((url) => {
     if (!url) { toast(p?.status === 'ok' ? `${p.rows} rows read. The photo is on the other phone.` : 'The photo is on the other phone'); return; }
     $('viewer-img').src = url;
-    $('viewer-msg').textContent = p?.status === 'ok' && p.last && !p.rows ? `TOTAL page, no stops${p.pieces ? `: ${p.pieces} pieces` : ''}${p.weight ? `, ${p.weight} lb` : ''}. Tap to close.` : p?.status === 'ok' ? `${p.rows} rows read${p.listed > p.rows ? ` (${p.listed - p.rows} skipped: not a Las Vegas address)` : ''}. Count the rows on the paper. Tap to close.` : 'Tap to close';
+    $('viewer-msg').textContent = p?.status === 'ok' && p.last && !p.rows ? `TOTAL page, no stops${p.pieces ? `: ${p.pieces} pieces` : ''}${p.weight ? `, ${p.weight} lb` : ''}. Tap to close.` : p?.status === 'ok' ? `${p.rows} rows read${p.listed > p.rows ? ` (${p.listed - p.rows} skipped: not a Las Vegas address)` : ''}${Number.isFinite(p.rowPieces) ? `, ${p.rowPieces} pieces` : ''}. Count the rows on the paper. Tap to close.` : 'Tap to close';
     $('viewer').hidden = false;
   });
 }

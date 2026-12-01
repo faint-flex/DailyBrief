@@ -83,7 +83,7 @@ test('manifest header: number, page, origin and last page', async () => {
   const { parseManifestHeader } = await import('../src/pallet-read.js');
   const h = parseManifestHeader('```json\n{"manifest": "00475682", "page": "1", "origin": "PHOENIX", "total": true, "rows": [{"pro":"1"},{"pro":"2"}]}\n```');
   assert.deepEqual(h, { manifest: '475682', page: '1', origin: 'PHOENIX', last: true, listed: 2 });
-  assert.deepEqual(parseManifestHeader('{"rows": []}'), { manifest: '', page: '', origin: '', last: false, listed: 0 });
+  assert.deepEqual(parseManifestHeader('{"rows": []}'), { manifest: '', page: '', origin: '', last: false, listed: 0, rowPieces: 0 });
 });
 
 test('a manifest row for another terminal (DEST RNO) is kept; a misread LAS row is not', async () => {
@@ -173,4 +173,18 @@ test('looksInvented leaves real manifest pages alone', async () => {
   assert.equal(looksInvented(real, '477302'), false);
   assert.equal(looksInvented([], '477302'), false);
   assert.equal(looksInvented(null), false);
+});
+
+test('manifest pieces per row add up so a short read can be flagged against the TOTAL', async () => {
+  const { parseManifestHeader } = await import('../src/pallet-read.js');
+  // 477277 page 1: 12 rows, 109 pieces on the paper.
+  const pcs = [30, 1, 3, 4, 1, 1, 1, 5, 1, 1, 45, 16];
+  const h = parseManifestHeader(JSON.stringify({ manifest: '477277', page: '1', total: false, rows: pcs.map((n, i) => ({ pro: String(i), pieces: String(n) })) }));
+  assert.equal(h.rowPieces, 109);
+  // One row dropped by the reader: the sum comes up short.
+  assert.equal(parseManifestHeader(JSON.stringify({ rows: pcs.slice(1).map((n) => ({ pieces: String(n) })) })).rowPieces, 79);
+  // A row with no pieces read: no sum, so no false alarm.
+  assert.equal(parseManifestHeader(JSON.stringify({ rows: [{ pieces: '3' }, { pieces: '' }] })).rowPieces, undefined);
+  // TOTAL-only page counts as 0.
+  assert.equal(parseManifestHeader('{"total": true, "pieces": "272", "rows": []}').rowPieces, 0);
 });
