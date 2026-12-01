@@ -364,6 +364,8 @@ async function readManifest(id, blob) {
   }
 }
 
+// The page list folds away behind one summary line, so the stacks are close to the top.
+let pagesOpen = (() => { try { return localStorage.getItem('pallet-router-pages-open') === '1'; } catch { return false; } })();
 // Groups the pages by manifest#, so a missing page number or a missing last page stands out.
 function renderPages() {
   const pages = state.pages || [];
@@ -371,6 +373,7 @@ function renderPages() {
   if (!pages.length) { el.innerHTML = ''; return; }
   const groups = new Map();
   const loose = [];
+  let flagged = 0;
   for (const p of pages) {
     if (p.status === 'ok' && p.manifest) {
       if (!groups.has(p.manifest)) groups.set(p.manifest, []);
@@ -391,6 +394,7 @@ function renderPages() {
     const dupes = nums.filter((n, i) => nums.indexOf(n) !== i);
     const hasLast = list.some((p) => p.last);
     const notes = [];
+    if (missing.length || !hasLast) flagged += 1;
     if (missing.length) notes.push(`<span class="bad-t">⚠ Missing page ${missing.join(', ')}</span>`);
     if (!hasLast) notes.push('<span class="muted">Last page (TOTAL) not confirmed: check the paper</span>');
     const tot = list.find((p) => p.last && (p.pieces || p.weight));
@@ -408,7 +412,16 @@ function renderPages() {
   }
   if (loose.length) out.push(`<div class="mf"><div class="mf-top"><b>${loose.some((p) => p.status === 'ok') ? 'Header not read' : 'Photos'}</b></div><div class="mf-pages">${loose.map(chip).join('')}</div></div>`);
   const ok = pages.filter((p) => p.status === 'ok');
-  el.innerHTML = `<div class="hint small-hint">Manifest pages today: ${ok.length} read · ${ok.reduce((n, p) => n + (p.rows || 0), 0)} rows. Tap a page to see the photo and check the row count.</div>${out.join('')}`;
+  const failed = pages.filter((p) => p.status === 'failed').length;
+  const reading = pages.filter((p) => p.status === 'reading').length;
+  const flags = [reading ? `⏳ ${reading} reading` : '', failed ? `✕ ${failed} not read` : '', flagged ? `⚠ ${flagged} to check` : ''].filter(Boolean).join(' · ');
+  const summary = `<button class="pages-toggle" id="pages-toggle" aria-expanded="${pagesOpen}">${pagesOpen ? '▾ Hide' : '▸ Show'} manifest pages: ${ok.length} read · ${ok.reduce((n, p) => n + (p.rows || 0), 0)} rows${flags ? ` · <b class="${failed || flagged ? 'bad-t' : ''}">${flags}</b>` : ' · ✓'}</button>`;
+  el.innerHTML = summary + (pagesOpen ? `<div class="hint small-hint">Tap a page to see the photo and check the row count.</div>${out.join('')}` : '');
+  $('pages-toggle').onclick = () => {
+    pagesOpen = !pagesOpen;
+    try { localStorage.setItem('pallet-router-pages-open', pagesOpen ? '1' : '0'); } catch { /* ignore */ }
+    renderPages();
+  };
   el.querySelectorAll('[data-page]').forEach((b) => { b.onclick = () => showPage(b.dataset.page); });
   el.querySelectorAll('[data-reread]').forEach((b) => { b.onclick = () => readManifest(b.dataset.reread); });
 }
