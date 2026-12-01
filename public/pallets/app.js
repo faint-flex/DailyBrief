@@ -1314,6 +1314,30 @@ function rematch() {
   if (changed) save();
 }
 
+// A phone that keeps the page open (a browser tab, or the home-screen app) never
+// reloads by itself, so it kept running old code after an update. Check the app's
+// version (ETag) every minute and on return to the app; when it changed, reload
+// once nothing is open. Everything is saved, so a reload loses nothing.
+let appTag = '';
+let updateReady = false;
+async function checkUpdate() {
+  try {
+    const res = await fetch('/pallets/app.js', { method: 'HEAD', cache: 'no-store' });
+    const tag = res.headers.get('etag') || res.headers.get('last-modified') || '';
+    if (!tag) return;
+    if (!appTag) appTag = tag;
+    else if (tag !== appTag) updateReady = true;
+  } catch { /* offline: try later */ }
+  if (updateReady) reloadIfIdle();
+}
+function reloadIfIdle() {
+  const busy = [...document.querySelectorAll('.sheet, #viewer, #camera')].some((el) => !el.hidden) || readingManifests > 0 || readingStacks.size > 0 || !!scanningId;
+  if (!busy) location.reload();
+}
+checkUpdate();
+setInterval(() => { if (document.visibilityState === 'visible') checkUpdate(); }, 60000);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') checkUpdate(); });
+
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/pallets/sw.js', { scope: '/pallets/' }).catch(() => {});
 keepAwake();
 render();
