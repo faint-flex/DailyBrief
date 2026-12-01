@@ -244,3 +244,4 @@ ol.stops li.asking { flex-wrap: wrap; }
 .num-ask-btns .yes { background: #ffd166; color: #111; }
 .num-ask-btns .no { background: transparent; border: 1px solid #8b949e; color: inherit; }
 .r-held { display: inline-block; margin: 8px 0 4px; padding: 6px 12px; border-radius: 10px; background: #fff; color: #111; font-size: 18px; font-weight: 800; }
+.run-fix { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 12px 0; }

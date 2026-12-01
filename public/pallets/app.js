@@ -675,6 +675,28 @@ $('stack-undo').onclick = () => {
 };
 $('stack-done').onclick = () => { scanningId = null; pendingMove = null; stopCamera(); render(); };
 let deleteArmed = 0;
+// Wrong run label (scanned Run 2's stack as Run 1): relabel it. If that run
+// number is taken by this driver, the two runs swap numbers.
+function renderRunFix(d) {
+  const el = $('stack-runfix');
+  const cur = d.run || 1;
+  const runs = runsOf(d.name).map((x) => x.run || 1);
+  const choices = [...new Set([...runs, Math.max(...runs) + 1])].filter((n) => n !== cur).sort((a, b) => a - b);
+  el.innerHTML = `<span class="muted">Wrong run? Make this</span> ${choices.map((n) => `<button class="small ghost" data-relabel="${n}">Run ${n}${runs.includes(n) ? ' (swap)' : ''}</button>`).join(' ')}`;
+  el.querySelectorAll('[data-relabel]').forEach((b) => { b.onclick = () => relabelRun(d.id, Number(b.dataset.relabel)); });
+}
+function relabelRun(id, to) {
+  const d = driverById(id);
+  if (!d) return;
+  const from = d.run || 1;
+  const other = runsOf(d.name).find((x) => x.id !== d.id && (x.run || 1) === to);
+  if (other) other.run = from;
+  d.run = to;
+  save(); good();
+  toast(other ? `${d.name}: Run ${from} and Run ${to} swapped` : `${d.name}: now Run ${to}`);
+  render();
+}
+
 $('stack-delete').onclick = () => {
   if (Date.now() - deleteArmed > 3000) { deleteArmed = Date.now(); $('stack-delete').textContent = 'Tap again to delete'; return; }
   state.drivers = state.drivers.filter((d) => d.id !== scanningId);
@@ -1029,6 +1051,7 @@ function renderStackScan() {
     ? 'Keep going down the stack. Next sheet is stop ' + (d.stops.length + 1) + '.'
     : 'Scan the TOP sheet first. That is stop 1.';
   $('stack-delete').textContent = 'Delete this stack';
+  renderRunFix(d);
   const reading = readingStacks.has(d.id);
   $('stack-photo').disabled = reading;
   $('stack-photo').textContent = reading ? '⏳ Reading this stack photo… tap Done and keep going' : '📷 Photo of the whole stack · fill in addresses';
