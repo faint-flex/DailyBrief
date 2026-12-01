@@ -594,6 +594,8 @@ async function saveEdit() {
   toast(`Saved ${pro}`);
 }
 
+// Same test as isLocal in src/pallet-read.js: anything else is out of the area (interline).
+const isLocalAddr = (a) => /\bNV\b|NEVADA|LAS VEGAS|HENDERSON|BOULDER CITY|\b89\d{3}\b/.test(`${a?.street || ''} ${a?.city || ''}`.toUpperCase());
 function addrHtml(s, big = false) {
   const a = s.addr;
   if (!a) return '';
@@ -601,7 +603,8 @@ function addrHtml(s, big = false) {
   if (a.status === 'failed') return `<div class="addr muted"><button class="retry" data-retry="${esc(s.pro)}">Couldn't read it · tap to retry</button></div>`;
   const approx = a.from === 'stack' ? '<div class="addr muted">From the stack photo: double-check the street #</div>' : '';
   const near = a.near ? `<div class="addr warn">⚠ Guess: manifest pro ${esc(a.near)} is 1 digit off. Check the label.</div>` : '';
-  const warn = (a.check ? `<div class="addr warn">⚠ Photo shows pro ${esc(a.check)}. Right sheet?</div>` : '') + near + (big ? approx : '');
+  const away = a.city && !isLocalAddr(a) ? `<div class="addr warn">⚠ Out of area (${esc(a.city)}): interline? Check the sheet.</div>` : '';
+  const warn = away + (a.check ? `<div class="addr warn">⚠ Photo shows pro ${esc(a.check)}. Right sheet?</div>` : '') + near + (big ? approx : '');
   return big
     ? `<div class="r-addr"><b>${esc(a.name)}</b><br>${esc(a.street)}<br>${esc(a.city)}</div>${warn}`
     : `<div class="addr"><b>${esc(a.name)}</b> · ${esc(a.street)}</div>${warn}`;
@@ -675,6 +678,28 @@ $('stack-undo').onclick = () => {
 };
 $('stack-done').onclick = () => { scanningId = null; pendingMove = null; stopCamera(); render(); };
 let deleteArmed = 0;
+// Wrong run label (scanned Run 2's stack as Run 1): relabel it. If that run
+// number is taken by this driver, the two runs swap numbers.
+function renderRunFix(d) {
+  const el = $('stack-runfix');
+  const cur = d.run || 1;
+  const runs = runsOf(d.name).map((x) => x.run || 1);
+  const choices = [...new Set([...runs, Math.max(...runs) + 1])].filter((n) => n !== cur).sort((a, b) => a - b);
+  el.innerHTML = `<span class="muted">Wrong run? Make this</span> ${choices.map((n) => `<button class="small ghost" data-relabel="${n}">Run ${n}${runs.includes(n) ? ' (swap)' : ''}</button>`).join(' ')}`;
+  el.querySelectorAll('[data-relabel]').forEach((b) => { b.onclick = () => relabelRun(d.id, Number(b.dataset.relabel)); });
+}
+function relabelRun(id, to) {
+  const d = driverById(id);
+  if (!d) return;
+  const from = d.run || 1;
+  const other = runsOf(d.name).find((x) => x.id !== d.id && (x.run || 1) === to);
+  if (other) other.run = from;
+  d.run = to;
+  save(); good();
+  toast(other ? `${d.name}: Run ${from} and Run ${to} swapped` : `${d.name}: now Run ${to}`);
+  render();
+}
+
 $('stack-delete').onclick = () => {
   if (Date.now() - deleteArmed > 3000) { deleteArmed = Date.now(); $('stack-delete').textContent = 'Tap again to delete'; return; }
   state.drivers = state.drivers.filter((d) => d.id !== scanningId);
@@ -711,7 +736,30 @@ async function post(input) {
   return { res, out };
 }
 
-function takeRemote(doc) {
+// What the other phone added since the last sync, as one short line (or '' for nothing).
+const stopKeys = (st) => new Set(st.drivers.flatMap((d) => d.stops.map((x) => `${d.id}|${norm(x.pro)}`)));
+const palletKeys = (st) => new Set(st.pallets.map((p) => String(p.code)));
+function remoteNews(before, after) {
+  const oldStops = stopKeys(before);
+  const oldPallets = palletKeys(before);
+  const stops = [];
+  for (const d of after.drivers) d.stops.forEach((x, i) => { if (!oldStops.has(`${d.id}|${norm(x.pro)}`)) stops.push(`${label(d)} stop ${i + 1}`); });
+  const pallets = after.pallets.filter((p) => !oldPallets.has(String(p.code))).map((p) => {
+    const code = String(p.code);
+    const mark = code.endsWith(MARK);
+    const pro = mark ? code.slice(0, -MARK.length) : code;
+    const d = after.drivers.find((x) => x.stops.some((s) => norm(s.pro) === norm(pro)));
+    const where = d ? ` → ${label(d)} stop ${d.stops.findIndex((s) => norm(s.pro) === norm(pro)) + 1}` : '';
+    return `${mark ? 'marked ' : 'pallet '}${pro}${where}`;
+  });
+  const parts = [];
+  if (stops.length) parts.push(stops.length === 1 ? `added ${stops[0]}` : `added ${stops.length} stops`);
+  if (pallets.length) parts.push(pallets.length === 1 ? pallets[0] : `scanned ${pallets.length} pallets`);
+  return parts.length ? `Other phone: ${parts.join(' · ')}` : '';
+}
+
+function takeRemote(doc, quiet = false) {
+  const before = { drivers: state.drivers, pallets: state.pallets };
   const merged = mergeDocs(state, doc);
   const { recentNames } = state;
   state = { ...merged, recentNames };
@@ -719,6 +767,8 @@ function takeRemote(doc) {
   try { localStorage.setItem(KEY, JSON.stringify(state)); } catch { /* ignore */ }
   synced = canon(doc);
   render();
+  const news = quiet ? '' : remoteNews(before, state);
+  if (news) { tone(660, 120, 0, 'sine'); buzz(60); toast(news); }
 }
 
 async function syncNow() {
@@ -753,7 +803,7 @@ async function startSharing() {
       if (res.status === 409) continue;
       if (!res.ok) throw new Error(out.error);
       share = { code, ver: out.ver }; saveShare();
-      takeRemote(out.doc); openShare();
+      takeRemote(out.doc, true); openShare();
       return;
     } catch { break; }
   }
@@ -769,7 +819,7 @@ async function joinSharing(code) {
     remember();
     share = { code, ver: out.ver }; saveShare();
     scanningId = null; lastResult = null;
-    takeRemote(out.doc);
+    takeRemote(out.doc, true);
     good(); toast(`Joined ${code}. You now see the same stacks.`);
     syncNow();
   } catch { bad(); toast('Could not join. Check the signal and try again.'); }
@@ -1004,6 +1054,7 @@ function renderStackScan() {
     ? 'Keep going down the stack. Next sheet is stop ' + (d.stops.length + 1) + '.'
     : 'Scan the TOP sheet first. That is stop 1.';
   $('stack-delete').textContent = 'Delete this stack';
+  renderRunFix(d);
   const reading = readingStacks.has(d.id);
   $('stack-photo').disabled = reading;
   $('stack-photo').textContent = reading ? '⏳ Reading this stack photo… tap Done and keep going' : '📷 Photo of the whole stack · fill in addresses';
