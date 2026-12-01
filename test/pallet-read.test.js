@@ -113,3 +113,64 @@ test('a manifest row keeps its shipper', async () => {
   ] }));
   assert.deepEqual(rows.map((r) => r.shipper), ['ACME SUPPLY, PHOENIX AZ', 'POOL CO, TEMPE AZ', undefined]);
 });
+
+test('a TOTAL-only last page (no rows, faint bleed-through) is a good read, not a failure', async () => {
+  const env = { AI: { run: async (model, input) => {
+    assert.match(input.messages[0].content[0].text, /bleed-through|showing through/);
+    // Real case: manifest 477302 page 5, INLAND EMPIRE, TOTAL 272 pieces, 44021 lb, no pro rows.
+    return { response: '```json\n{"manifest": "477302", "page": "5", "origin": "INLAND EMPIRE", "total": true, "pieces": "272", "weight": "44,021", "rows": []}\n```' };
+  } } };
+  const res = await worker.fetch(post({ image: IMG, mode: 'manifest' }), env);
+  assert.equal(res.status, 200);
+  const out = await res.json();
+  assert.deepEqual(out.rows, []);
+  assert.equal(out.manifest, '477302');
+  assert.equal(out.page, '5');
+  assert.equal(out.last, true);
+  assert.equal(out.pieces, '272');
+  assert.equal(out.weight, '44021');
+});
+
+test('a page with no rows and no TOTAL is still a failed read', async () => {
+  const env = { AI: { run: async () => ({ response: '{"manifest": "477302", "page": "3", "total": false, "rows": []}' }) } };
+  const res = await worker.fetch(post({ image: IMG, mode: 'manifest' }), env);
+  assert.equal(res.status, 422);
+});
+
+// The real answer the live reader gave for manifest 477302 page 5 (TOTAL only): counting pros, one address.
+const INVENTED = JSON.stringify({ manifest: '477302', page: '5', origin: 'INLAND EMPIRE', total: true,
+  rows: [{ pro: '110000000', alt: '477302', name: 'SUNSET TRANSPORT', street: '2555 S JONES BLVD', city: 'LAS VEGAS' },
+    ...Array.from({ length: 26 }, (_, i) => ({ pro: String(110000001 + i), alt: '', name: 'SUNSET TRANSPORT', street: '2555 S JONES BLVD', city: 'LAS VEGAS' }))] });
+
+test('made-up rows on a TOTAL page are thrown out; the page still confirms the last page', async () => {
+  const env = { AI: { run: async () => ({ response: INVENTED }) } };
+  const out = await (await worker.fetch(post({ image: IMG, mode: 'manifest' }), env)).json();
+  assert.deepEqual(out.rows, []);
+  assert.equal(out.last, true);
+  assert.equal(out.manifest, '477302');
+  assert.equal(out.unsure, true);
+});
+
+test('made-up rows from one model fall through to the next model', async () => {
+  let n = 0;
+  const env = { AI: { run: async () => (n++ === 0 ? { response: INVENTED }
+    : { response: '{"manifest":"477302","page":"5","total":true,"pieces":"272","weight":"44021","rows":[]}' }) } };
+  const out = await (await worker.fetch(post({ image: IMG, mode: 'manifest' }), env)).json();
+  assert.deepEqual(out.rows, []);
+  assert.equal(out.pieces, '272');
+  assert.equal(out.unsure, undefined);
+});
+
+test('looksInvented leaves real manifest pages alone', async () => {
+  const { looksInvented } = await import('../src/pallet-read.js');
+  const real = [
+    { pro: '5252550', alt: '', name: 'VIP TRANSPORT', street: '6425 S JONES BLVD #1' },
+    { pro: '980005646', alt: '00277715130', name: 'ACUDOR', street: '4216 NORTH PECOS RD' },
+    { pro: '6362816', alt: '', name: 'BRADY LINEN SERVICES', street: '2501 LOSEE RD' },
+    { pro: '6362817', alt: '', name: 'BRADY LINEN SERVICES', street: '2501 LOSEE RD' },
+    { pro: '6362818', alt: '', name: 'MGM GRAND', street: '3799 LAS VEGAS BLVD S' },
+  ];
+  assert.equal(looksInvented(real, '477302'), false);
+  assert.equal(looksInvented([], '477302'), false);
+  assert.equal(looksInvented(null), false);
+});

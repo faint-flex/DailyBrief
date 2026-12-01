@@ -41,9 +41,11 @@ PRO # (a 7 to 9 digit number at the start of the row), CONSIGNEE NAME/CITY (comp
 Some rows are interline ("**I/L -"): the first line of the row may show a long line pro (10 to 11 digits) and a carrier code (letters), and the DDP pro (7 to 9 digits) is on the line under "**I/L -". Put the DDP pro in "pro" and the long line pro, if there is one, in "alt" (otherwise alt is ""). Never copy a number from these instructions: read every number from the photo. On those rows the consignee is still the company in the CONSIGNEE column (under CONSIGNEE NAME/CITY, next to the DDP pro). The carrier name printed at the top of the SHIPPER column (a trucking company such as SOUTHWESTERN MOTOR T or CROSSCOUNTRY FREIGHT) is never the consignee.
 Under each pro is "DEST" and a 3-letter terminal code (usually LAS, sometimes another like RNO): put that code in "dest". A row with another DEST code still goes in the list, with its own consignee and city.
 List EVERY row once, top to bottom. Do not invent rows.
-Also read the header at the top: the LINE MANIFEST# number, the PAGE number, and the ORIGIN TERMINAL city. Set "total" to true if the word TOTAL is printed below the last row with the piece and weight totals (that makes it the last page of that manifest), otherwise false.
+Also read the header at the top: the LINE MANIFEST# number, the PAGE number, and the ORIGIN TERMINAL city. Set "total" to true if the word TOTAL is printed with the piece and weight totals (that makes it the last page of that manifest), otherwise false. When TOTAL is printed, put its PIECES number in "pieces" and its WEIGHT number in "weight" (otherwise "").
+The last page can hold only the header and the TOTAL line, with no shipment rows at all, followed by DRIVER SIGN, DATE, SEAL NO and MILES lines. Then "rows" is [] and "total" is true.
+Read only the dark, sharp printed text. Very faint, washed-out text showing through the paper from the sheet underneath is NOT on this page: never read rows from it.
 Answer with JSON only:
-{"manifest": "475682", "page": "1", "origin": "PHOENIX", "total": true, "rows": [{"pro": "5252550", "alt": "", "dest": "LAS", "name": "VIP TRANSPORT", "street": "6425 S JONES BLVD #1", "city": "LAS VEGAS", "shipper": "ACME SUPPLY, PHOENIX AZ"}]}
+{"manifest": "475682", "page": "1", "origin": "PHOENIX", "total": true, "pieces": "34", "weight": "5210", "rows": [{"pro": "5252550", "alt": "", "dest": "LAS", "name": "VIP TRANSPORT", "street": "6425 S JONES BLVD #1", "city": "LAS VEGAS", "shipper": "ACME SUPPLY, PHOENIX AZ"}]}
 Use "" for anything you cannot read.`;
 
 /** The header of a manifest page: manifest#, page#, origin, and whether it is the last page (TOTAL line). */
@@ -53,7 +55,14 @@ export function parseManifestHeader(text) {
   try { o = m ? JSON.parse(m[0]) : {}; } catch { o = {}; }
   const num = (v) => String(v ?? '').replace(/\D/g, '').replace(/^0+(?=\d)/, '').slice(0, 12);
   const total = o.total === true || String(o.total).toLowerCase() === 'true';
-  return { manifest: num(o.manifest), page: num(o.page).slice(0, 3), origin: clean(o.origin).slice(0, 40), last: total, listed: Array.isArray(o.rows) ? o.rows.length : 0 };
+  const h = { manifest: num(o.manifest), page: num(o.page).slice(0, 3), origin: clean(o.origin).slice(0, 40), last: total, listed: Array.isArray(o.rows) ? o.rows.length : 0 };
+  if (total) {
+    const pieces = num(o.pieces).slice(0, 6);
+    const weight = num(o.weight).slice(0, 7);
+    if (pieces) h.pieces = pieces;
+    if (weight) h.weight = weight;
+  }
+  return h;
 }
 
 /** Rows read off a line manifest, each with a usable pro#. */
@@ -82,6 +91,28 @@ export function parseManifest(text) {
     if (!seen.has(row.pro)) seen.set(row.pro, row);
   }
   return seen.size ? [...seen.values()] : null;
+}
+
+/**
+ * True when manifest rows look made up rather than read: the model fills a TOTAL-only page
+ * (or faint bleed-through) with counting pros (110000000, 110000001, ...) and one address
+ * copied down the page. Real manifests never have 5 consecutive pros or 4+ rows to one street.
+ */
+export function looksInvented(rows, manifest = '') {
+  if (!rows?.length) return false;
+  if (manifest && rows.some((r) => r.pro === manifest || r.alt === manifest)) return true;
+  const nums = rows.map((r) => Number(r.pro)).filter(Number.isFinite);
+  let run = 1;
+  for (let i = 1; i < nums.length; i += 1) {
+    run = nums[i] - nums[i - 1] === 1 ? run + 1 : 1;
+    if (run >= 5) return true;
+  }
+  const same = new Map();
+  for (const r of rows) {
+    const k = `${r.name}|${r.street}`.toUpperCase();
+    same.set(k, (same.get(k) || 0) + 1);
+  }
+  return rows.length >= 4 && Math.max(...same.values()) >= Math.max(4, rows.length / 2);
 }
 
 /** True when an address is in the Las Vegas area, where every delivery from this terminal goes. */
@@ -194,6 +225,7 @@ export async function handlePalletRead(request, env) {
   if (typeof image !== 'string' || !/^data:image\/(jpeg|png|webp);base64,/.test(image)) return json({ error: 'Send the photo as a data URL.' }, 400);
 
   const tried = [];
+  let totalOnly = null; // a TOTAL page whose rows were made up: the header is still good
   for (const model of MODELS) {
     try {
       const out = await env.AI.run(model, {
@@ -209,8 +241,16 @@ export async function handlePalletRead(request, env) {
       });
       const text = answerText(out);
       if (manifest) {
+        const head = parseManifestHeader(text);
         const rows = parseManifest(text);
-        if (rows) return json({ rows, ...parseManifestHeader(text), model });
+        if (looksInvented(rows, head.manifest)) {
+          tried.push(`${model}: made-up rows`);
+          if (head.last && head.manifest && !totalOnly) totalOnly = { rows: [], ...head, listed: 0, unsure: true, model };
+          continue;
+        }
+        if (rows) return json({ rows, ...head, model });
+        // The last page can be the TOTAL line alone (no rows): still a good read.
+        if (head.last && head.manifest) return json({ rows: [], ...head, listed: 0, model });
       } else if (stack) {
         const sheets = parseStack(text);
         if (sheets) return json({ sheets, model });
@@ -223,5 +263,6 @@ export async function handlePalletRead(request, env) {
       tried.push(`${model}: ${String(err?.message || err).slice(0, 160)}`);
     }
   }
+  if (totalOnly) return json({ ...totalOnly, tried });
   return json({ error: 'Could not read an address from that photo.', tried }, 422);
 }

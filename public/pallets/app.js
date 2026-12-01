@@ -343,7 +343,8 @@ async function readManifest(id, blob) {
     const res = await fetch('/pallets/read', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ image, mode: 'manifest' }) });
     const out = await res.json().catch(() => ({}));
     if (!res.ok || !Array.isArray(out.rows)) throw new Error(out.error || 'no rows');
-    log({ status: 'ok', manifest: out.manifest || '', page: out.page || '', origin: out.origin || '', last: !!out.last, rows: out.rows.length, listed: out.listed || out.rows.length, pros: out.rows.map((r) => r.pro) });
+    log({ status: 'ok', manifest: out.manifest || '', page: out.page || '', origin: out.origin || '', last: !!out.last, rows: out.rows.length, listed: out.listed || out.rows.length, pros: out.rows.map((r) => r.pro), ...(out.pieces ? { pieces: out.pieces } : {}), ...(out.weight ? { weight: out.weight } : {}) });
+    if (!out.rows.length) { save(); good(); toast(`Manifest ${out.manifest} page ${out.page || '?'}: TOTAL page, last page confirmed.${out.unsure ? ' If this page has stops on it, retake it.' : ''}`); return; }
     let added = 0;
     for (const r of out.rows) {
       const row = { pro: r.pro, alt: r.alt || '', name: r.name, street: r.street, city: r.city, ...(r.shipper ? { shipper: r.shipper } : {}), at: Date.now() };
@@ -377,7 +378,7 @@ function renderPages() {
     } else loose.push(p);
   }
   const chip = (p) => {
-    const label = p.status === 'reading' ? '⏳ reading' : p.status === 'failed' ? '✕ not read' : `${p.page ? `Page ${esc(p.page)}` : 'Page ?'} · ${p.rows} row${p.rows === 1 ? "" : "s"}`;
+    const label = p.status === 'reading' ? '⏳ reading' : p.status === 'failed' ? '✕ not read' : `${p.page ? `Page ${esc(p.page)}` : 'Page ?'} · ${p.last && !p.rows ? 'TOTAL only' : `${p.rows} row${p.rows === 1 ? "" : "s"}`}`;
     return `<button class="pg ${p.status}" data-page="${esc(p.id)}">${label}</button>${p.status === 'failed' ? `<button class="retry" data-reread="${esc(p.id)}">Retry</button>` : ''}`;
   };
   const out = [];
@@ -392,6 +393,8 @@ function renderPages() {
     const notes = [];
     if (missing.length) notes.push(`<span class="bad-t">⚠ Missing page ${missing.join(', ')}</span>`);
     if (!hasLast) notes.push('<span class="muted">Last page (TOTAL) not confirmed: check the paper</span>');
+    const tot = list.find((p) => p.last && (p.pieces || p.weight));
+    if (tot) notes.push(`<span class="muted">TOTAL ${tot.pieces ? `${esc(tot.pieces)} pcs` : ''}${tot.pieces && tot.weight ? ' · ' : ''}${tot.weight ? `${esc(tot.weight)} lb` : ''}</span>`);
     if (dupes.length) notes.push(`<span class="muted">Page ${[...new Set(dupes)].join(', ')} scanned twice</span>`);
     if (!missing.length && hasLast) notes.unshift('<span class="ok">✓ All pages</span>');
     out.push(`<div class="mf"><div class="mf-top"><b>Manifest ${esc(num)}</b>${list[0].origin ? ` <span class="muted">· ${esc(list[0].origin)}</span>` : ''}</div><div class="mf-pages">${list.map(chip).join('')}</div><div class="mf-notes">${notes.join(' · ')}</div></div>`);
@@ -407,7 +410,7 @@ function showPage(id) {
   photoUrl(id).then((url) => {
     if (!url) { toast(p?.status === 'ok' ? `${p.rows} rows read. The photo is on the other phone.` : 'The photo is on the other phone'); return; }
     $('viewer-img').src = url;
-    $('viewer-msg').textContent = p?.status === 'ok' ? `${p.rows} rows read${p.listed > p.rows ? ` (${p.listed - p.rows} skipped: not a Las Vegas address)` : ''}. Count the rows on the paper. Tap to close.` : 'Tap to close';
+    $('viewer-msg').textContent = p?.status === 'ok' && p.last && !p.rows ? `TOTAL page, no stops${p.pieces ? `: ${p.pieces} pieces` : ''}${p.weight ? `, ${p.weight} lb` : ''}. Tap to close.` : p?.status === 'ok' ? `${p.rows} rows read${p.listed > p.rows ? ` (${p.listed - p.rows} skipped: not a Las Vegas address)` : ''}. Count the rows on the paper. Tap to close.` : 'Tap to close';
     $('viewer').hidden = false;
   });
 }
