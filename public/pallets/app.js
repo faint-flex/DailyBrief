@@ -594,6 +594,8 @@ async function saveEdit() {
   toast(`Saved ${pro}`);
 }
 
+// Same test as isLocal in src/pallet-read.js: anything else is out of the area (interline).
+const isLocalAddr = (a) => /\bNV\b|NEVADA|LAS VEGAS|HENDERSON|BOULDER CITY|\b89\d{3}\b/.test(`${a?.street || ''} ${a?.city || ''}`.toUpperCase());
 function addrHtml(s, big = false) {
   const a = s.addr;
   if (!a) return '';
@@ -601,7 +603,8 @@ function addrHtml(s, big = false) {
   if (a.status === 'failed') return `<div class="addr muted"><button class="retry" data-retry="${esc(s.pro)}">Couldn't read it · tap to retry</button></div>`;
   const approx = a.from === 'stack' ? '<div class="addr muted">From the stack photo: double-check the street #</div>' : '';
   const near = a.near ? `<div class="addr warn">⚠ Guess: manifest pro ${esc(a.near)} is 1 digit off. Check the label.</div>` : '';
-  const warn = (a.check ? `<div class="addr warn">⚠ Photo shows pro ${esc(a.check)}. Right sheet?</div>` : '') + near + (big ? approx : '');
+  const away = a.city && !isLocalAddr(a) ? `<div class="addr warn">⚠ Out of area (${esc(a.city)}): interline? Check the sheet.</div>` : '';
+  const warn = away + (a.check ? `<div class="addr warn">⚠ Photo shows pro ${esc(a.check)}. Right sheet?</div>` : '') + near + (big ? approx : '');
   return big
     ? `<div class="r-addr"><b>${esc(a.name)}</b><br>${esc(a.street)}<br>${esc(a.city)}</div>${warn}`
     : `<div class="addr"><b>${esc(a.name)}</b> · ${esc(a.street)}</div>${warn}`;

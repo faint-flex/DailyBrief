@@ -67,6 +67,8 @@ export function parseManifestHeader(text) {
   return h;
 }
 
+const CARRIER = /MOTOR T|FREIGHT|TRANSPORT(ATION)? (INC|CO)|EXPRESS INC|\bLINES\b/;
+
 /** Rows read off a line manifest, each with a usable pro#. */
 export function parseManifest(text) {
   const m = String(text).match(/\{[\s\S]*\}/);
@@ -81,14 +83,18 @@ export function parseManifest(text) {
     const row = { ...addrOf(x), pro: digits(x?.pro), alt: digits(x?.alt) };
     // The DDP pro is 7 to 9 digits and a line pro is 10 or more: put them back if they came out swapped.
     if (row.pro.length >= 10 && row.alt.length >= 6 && row.alt.length <= 9) [row.pro, row.alt] = [row.alt, row.pro];
-    if (/MOTOR T|FREIGHT|TRANSPORT(ATION)? (INC|CO)|EXPRESS INC|\bLINES\b/.test(row.name.toUpperCase()) && x?.alt) continue; // a carrier read as the consignee
+    if (CARRIER.test(row.name.toUpperCase()) && x?.alt) continue; // a carrier read as the consignee
     if (row.pro.length < 6 || (!row.name && !row.street)) continue;
-    // A row bound for Las Vegas must have a Las Vegas-area consignee (anything else is a misread shipper).
     // Rows for another terminal (DEST RNO and so on) are kept as they are.
     const dest = clean(x?.dest).toUpperCase().replace(/[^A-Z]/g, '').slice(0, 3);
     if (dest && dest !== 'LAS') row.dest = dest;
-    else if (!isLocal(row)) continue;
     const shipper = clean(typeof x?.shipper === 'object' ? [x.shipper?.name, x.shipper?.city].filter(Boolean).join(', ') : x?.shipper).slice(0, 60);
+    // An out-of-area consignee is kept: interline freight goes on past Las Vegas (St George UT
+    // and so on), and the app flags it. Only clear misreads are dropped: a trucking company read
+    // as the consignee, or consignee and shipper swapped (the shipper column is the local one).
+    if (!dest || dest === 'LAS') {
+      if (!isLocal(row) && (CARRIER.test(row.name.toUpperCase()) || isLocal({ city: shipper }))) continue;
+    }
     if (shipper && shipper.toUpperCase() !== row.name.toUpperCase()) row.shipper = shipper;
     if (!seen.has(row.pro)) seen.set(row.pro, row);
   }
@@ -97,8 +103,9 @@ export function parseManifest(text) {
 
 /**
  * True when manifest rows look made up rather than read: the model fills a TOTAL-only page
- * (or faint bleed-through) with counting pros (110000000, 110000001, ...) and one address
- * copied down the page. Real manifests never have 5 consecutive pros or 4+ rows to one street.
+ * (or faint bleed-through) with counting pros (110000000, 110000001, ...) or puts the
+ * manifest# in as a pro. Real manifests never have 5 consecutive pros. (Many rows to one
+ * address is real: several pallets to one store.)
  */
 export function looksInvented(rows, manifest = '') {
   if (!rows?.length) return false;
@@ -109,12 +116,7 @@ export function looksInvented(rows, manifest = '') {
     run = nums[i] - nums[i - 1] === 1 ? run + 1 : 1;
     if (run >= 5) return true;
   }
-  const same = new Map();
-  for (const r of rows) {
-    const k = `${r.name}|${r.street}`.toUpperCase();
-    same.set(k, (same.get(k) || 0) + 1);
-  }
-  return rows.length >= 4 && Math.max(...same.values()) >= Math.max(4, rows.length / 2);
+  return false;
 }
 
 /** True when an address is in the Las Vegas area, where every delivery from this terminal goes. */

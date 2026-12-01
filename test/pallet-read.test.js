@@ -86,7 +86,7 @@ test('manifest header: number, page, origin and last page', async () => {
   assert.deepEqual(parseManifestHeader('{"rows": []}'), { manifest: '', page: '', origin: '', last: false, listed: 0, rowPieces: 0 });
 });
 
-test('a manifest row for another terminal (DEST RNO) is kept; a misread LAS row is not', async () => {
+test('a manifest row for another terminal (DEST RNO) is kept; a carrier read as consignee is not', async () => {
   const { parseManifest } = await import('../src/pallet-read.js');
   const rows = parseManifest(JSON.stringify({ rows: [
     { pro: '5243448', dest: 'RNO', name: 'STARBUCKS COFFEE', street: '2525 STARBUCKS WAY', city: 'MINDEN' },
@@ -187,4 +187,17 @@ test('manifest pieces per row add up so a short read can be flagged against the 
   assert.equal(parseManifestHeader(JSON.stringify({ rows: [{ pieces: '3' }, { pieces: '' }] })).rowPieces, undefined);
   // TOTAL-only page counts as 0.
   assert.equal(parseManifestHeader('{"total": true, "pieces": "272", "rows": []}').rowPieces, 0);
+});
+
+test('an interline row to St George UT is kept; a swapped consignee/shipper row is not', async () => {
+  const { parseManifest, looksInvented } = await import('../src/pallet-read.js');
+  const rows = parseManifest(JSON.stringify({ rows: [
+    { pro: '6390011', dest: 'LAS', name: 'SPENCER GIFTS 2184', street: '1770 RED CLIFFS DR #1207', city: 'SAINT GEORGE, UT 84790', shipper: 'SPENCER GIFTS, PHOENIX AZ' },
+    { pro: '6390012', dest: 'LAS', name: 'ACME SUPPLY', street: '1 MAIN ST', city: 'PHOENIX AZ', shipper: 'DESERT CLINIC, HENDERSON NV' },
+    { pro: '6390013', dest: 'LAS', name: 'GLIDE INSTALLATIONS LLC', street: '4305 N LAMB BLVD STE 20', city: 'LAS VEGAS, NV 89115', shipper: 'COE DIST, SANTA FE SPRINGS' },
+  ] }));
+  assert.deepEqual(rows.map((r) => r.name), ['SPENCER GIFTS 2184', 'GLIDE INSTALLATIONS LLC']);
+  // Several pallets to one store is real, not made up.
+  const store = Array.from({ length: 6 }, (_, i) => ({ pro: String(6390020 + i * 7), name: 'SPENCER GIFTS 2184', street: '1770 RED CLIFFS DR' }));
+  assert.equal(looksInvented(store, '477302'), false);
 });
