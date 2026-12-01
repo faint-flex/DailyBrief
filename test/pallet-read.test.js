@@ -83,7 +83,7 @@ test('manifest header: number, page, origin and last page', async () => {
   const { parseManifestHeader } = await import('../src/pallet-read.js');
   const h = parseManifestHeader('```json\n{"manifest": "00475682", "page": "1", "origin": "PHOENIX", "total": true, "rows": [{"pro":"1"},{"pro":"2"}]}\n```');
   assert.deepEqual(h, { manifest: '475682', page: '1', origin: 'PHOENIX', last: true, listed: 2 });
-  assert.deepEqual(parseManifestHeader('{"rows": []}'), { manifest: '', page: '', origin: '', last: false, listed: 0 });
+  assert.deepEqual(parseManifestHeader('{"rows": []}'), { manifest: '', page: '', origin: '', last: false, listed: 0, rowPieces: 0 });
 });
 
 test('a manifest row for another terminal (DEST RNO) is kept; a misread LAS row is not', async () => {
@@ -112,4 +112,79 @@ test('a manifest row keeps its shipper', async () => {
     { pro: '5252552', name: 'TOTAL', street: '5 B ST', city: 'LAS VEGAS' },
   ] }));
   assert.deepEqual(rows.map((r) => r.shipper), ['ACME SUPPLY, PHOENIX AZ', 'POOL CO, TEMPE AZ', undefined]);
+});
+
+test('a TOTAL-only last page (no rows, faint bleed-through) is a good read, not a failure', async () => {
+  const env = { AI: { run: async (model, input) => {
+    assert.match(input.messages[0].content[0].text, /bleed-through|showing through/);
+    // Real case: manifest 477302 page 5, INLAND EMPIRE, TOTAL 272 pieces, 44021 lb, no pro rows.
+    return { response: '```json\n{"manifest": "477302", "page": "5", "origin": "INLAND EMPIRE", "total": true, "pieces": "272", "weight": "44,021", "rows": []}\n```' };
+  } } };
+  const res = await worker.fetch(post({ image: IMG, mode: 'manifest' }), env);
+  assert.equal(res.status, 200);
+  const out = await res.json();
+  assert.deepEqual(out.rows, []);
+  assert.equal(out.manifest, '477302');
+  assert.equal(out.page, '5');
+  assert.equal(out.last, true);
+  assert.equal(out.pieces, '272');
+  assert.equal(out.weight, '44021');
+});
+
+test('a page with no rows and no TOTAL is still a failed read', async () => {
+  const env = { AI: { run: async () => ({ response: '{"manifest": "477302", "page": "3", "total": false, "rows": []}' }) } };
+  const res = await worker.fetch(post({ image: IMG, mode: 'manifest' }), env);
+  assert.equal(res.status, 422);
+});
+
+// The real answer the live reader gave for manifest 477302 page 5 (TOTAL only): counting pros, one address.
+const INVENTED = JSON.stringify({ manifest: '477302', page: '5', origin: 'INLAND EMPIRE', total: true,
+  rows: [{ pro: '110000000', alt: '477302', name: 'SUNSET TRANSPORT', street: '2555 S JONES BLVD', city: 'LAS VEGAS' },
+    ...Array.from({ length: 26 }, (_, i) => ({ pro: String(110000001 + i), alt: '', name: 'SUNSET TRANSPORT', street: '2555 S JONES BLVD', city: 'LAS VEGAS' }))] });
+
+test('made-up rows on a TOTAL page are thrown out; the page still confirms the last page', async () => {
+  const env = { AI: { run: async () => ({ response: INVENTED }) } };
+  const out = await (await worker.fetch(post({ image: IMG, mode: 'manifest' }), env)).json();
+  assert.deepEqual(out.rows, []);
+  assert.equal(out.last, true);
+  assert.equal(out.manifest, '477302');
+  assert.equal(out.unsure, true);
+});
+
+test('made-up rows from one model fall through to the next model', async () => {
+  let n = 0;
+  const env = { AI: { run: async () => (n++ === 0 ? { response: INVENTED }
+    : { response: '{"manifest":"477302","page":"5","total":true,"pieces":"272","weight":"44021","rows":[]}' }) } };
+  const out = await (await worker.fetch(post({ image: IMG, mode: 'manifest' }), env)).json();
+  assert.deepEqual(out.rows, []);
+  assert.equal(out.pieces, '272');
+  assert.equal(out.unsure, undefined);
+});
+
+test('looksInvented leaves real manifest pages alone', async () => {
+  const { looksInvented } = await import('../src/pallet-read.js');
+  const real = [
+    { pro: '5252550', alt: '', name: 'VIP TRANSPORT', street: '6425 S JONES BLVD #1' },
+    { pro: '980005646', alt: '00277715130', name: 'ACUDOR', street: '4216 NORTH PECOS RD' },
+    { pro: '6362816', alt: '', name: 'BRADY LINEN SERVICES', street: '2501 LOSEE RD' },
+    { pro: '6362817', alt: '', name: 'BRADY LINEN SERVICES', street: '2501 LOSEE RD' },
+    { pro: '6362818', alt: '', name: 'MGM GRAND', street: '3799 LAS VEGAS BLVD S' },
+  ];
+  assert.equal(looksInvented(real, '477302'), false);
+  assert.equal(looksInvented([], '477302'), false);
+  assert.equal(looksInvented(null), false);
+});
+
+test('manifest pieces per row add up so a short read can be flagged against the TOTAL', async () => {
+  const { parseManifestHeader } = await import('../src/pallet-read.js');
+  // 477277 page 1: 12 rows, 109 pieces on the paper.
+  const pcs = [30, 1, 3, 4, 1, 1, 1, 5, 1, 1, 45, 16];
+  const h = parseManifestHeader(JSON.stringify({ manifest: '477277', page: '1', total: false, rows: pcs.map((n, i) => ({ pro: String(i), pieces: String(n) })) }));
+  assert.equal(h.rowPieces, 109);
+  // One row dropped by the reader: the sum comes up short.
+  assert.equal(parseManifestHeader(JSON.stringify({ rows: pcs.slice(1).map((n) => ({ pieces: String(n) })) })).rowPieces, 79);
+  // A row with no pieces read: no sum, so no false alarm.
+  assert.equal(parseManifestHeader(JSON.stringify({ rows: [{ pieces: '3' }, { pieces: '' }] })).rowPieces, undefined);
+  // TOTAL-only page counts as 0.
+  assert.equal(parseManifestHeader('{"total": true, "pieces": "272", "rows": []}').rowPieces, 0);
 });
