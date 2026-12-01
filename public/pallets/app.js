@@ -782,7 +782,15 @@ function takeRemote(doc, quiet = false) {
   try { localStorage.setItem(KEY, JSON.stringify(state)); } catch { /* ignore */ }
   synced = canon(doc);
   render();
-  const news = quiet ? '' : remoteNews(before, state);
+  if (quiet) return;
+  // The other phone's newest pallet scan takes over the big card on the Pallets tab,
+  // the same as a scan on this phone (most of the time only one phone is scanning).
+  const seen = palletKeys(before);
+  const fresh = state.pallets.filter((p) => !seen.has(String(p.code)) && !String(p.code).endsWith(MARK))
+    .sort((a, b) => (a.at || 0) - (b.at || 0)).pop();
+  if (fresh && tab === 'pallets') { showRemotePallet(fresh); return; }
+  if (tab === 'pallets') return; // no toast over the big card: marks show in its stop boxes
+  const news = remoteNews(before, state);
   if (news) { tone(660, 120, 0, 'sine'); buzz(60); toast(news, 5000); }
 }
 
@@ -864,6 +872,25 @@ $('share-stop').onclick = () => {
 };
 
 // ---------- pallets ----------
+function showRemotePallet(p) {
+  const code = String(p.code);
+  const hit = findStop(state.drivers, code);
+  const rk = norm(hit ? hit.driver.stops[hit.index].pro : code);
+  const firstAt = state.received[rk];
+  const heldSince = firstAt && firstAt < state.startedAt ? firstAt : null;
+  if (hit) {
+    const pro = hit.driver.stops[hit.index].pro;
+    const count = state.pallets.filter((x) => { const h = findStop(state.drivers, String(x.code)); return h && norm(h.driver.stops[h.index].pro) === norm(pro); }).length;
+    lastResult = { ok: true, driverId: hit.driver.id, pro, code, count, heldSince, remote: true };
+    stripPick = null;
+    tone(660, 120, 0, 'sine'); buzz(60);
+  } else {
+    lastResult = { ok: false, code, addr: offRunAddress(state.pool, code), heldSince, remote: true };
+    bad();
+  }
+  render();
+}
+
 function palletScan(code) {
   if (tab !== 'pallets') setTab('pallets');
   const hit = findStop(state.drivers, code);
@@ -1208,7 +1235,7 @@ function renderPallets(st) {
     const info = loadInfo(index, d.stops.length);
     el.className = 'result r-pop';
     el.style.background = c;
-    el.innerHTML = `<div class="r-color">${cname}</div><div class="r-name">${esc(d.name)}</div>
+    el.innerHTML = `${r.remote ? '<div class="r-remote">📲 SCANNED ON OTHER PHONE</div>' : ''}<div class="r-color">${cname}</div><div class="r-name">${esc(d.name)}</div>
       ${multiRun(d) ? `<div class="r-run">RUN ${d.run || 1}</div>` : ''}
       ${heldHtml(r)}
       <div class="r-big">Stop ${info.stop} of ${info.total}</div>
@@ -1225,7 +1252,7 @@ function renderPallets(st) {
     el.className = 'result bad r-pop';
     el.style.background = '';
     const a = r.addr;
-    el.innerHTML = `<div class="r-big">✕ NOT ON A RUN</div><div class="r-mid">${esc(r.code)}</div>${heldHtml(r)}${a
+    el.innerHTML = `${r.remote ? '<div class="r-remote">📲 SCANNED ON OTHER PHONE</div>' : ''}<div class="r-big">✕ NOT ON A RUN</div><div class="r-mid">${esc(r.code)}</div>${heldHtml(r)}${a
       ? `<div class="r-addr"><b>${esc(a.name)}</b><br>${esc(a.street || '')}<br>${esc(a.city || '')}</div><div class="r-small">Address from the manifest${a.at ? ` (${new Date(a.at).toLocaleDateString([], { weekday: 'short', month: 'numeric', day: 'numeric' })})` : ''}${a.pro && norm(a.pro) !== norm(r.code) ? ` · pro ${esc(a.pro)}` : ''}</div>`
       : '<div class="r-guess">⚠ NOT ON ANY MANIFEST</div><div class="r-small">This pro# is on no manifest you scanned. Set it aside and check the paperwork.</div>'}`;
   }
