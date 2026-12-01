@@ -394,16 +394,16 @@ function renderPages() {
     if (missing.length) notes.push(`<span class="bad-t">⚠ Missing page ${missing.join(', ')}</span>`);
     if (!hasLast) notes.push('<span class="muted">Last page (TOTAL) not confirmed: check the paper</span>');
     const tot = list.find((p) => p.last && (p.pieces || p.weight));
-    let short = false;
+    // TOTAL vs page pieces is a hint only: the TOTAL is keyed in by hand and is sometimes off.
     if (tot?.pieces && !missing.length && list.every((p) => Number.isFinite(p.rowPieces))) {
       const byPage = new Map(list.map((p) => [p.page, p.rowPieces])); // a page scanned twice counts once
       const sum = [...byPage.values()].reduce((n, x) => n + x, 0);
       if (sum === Number(tot.pieces)) notes.push('<span class="ok">✓ Pieces match TOTAL</span>');
-      else { short = true; notes.push(`<span class="bad-t">⚠ Check: pages add to ${sum} pieces, TOTAL says ${esc(tot.pieces)}. A row may be missing: tap each page and count.</span>`); }
+      else notes.push(`<span class="muted">ⓘ Pieces: pages ${sum}, TOTAL ${esc(tot.pieces)}. Often just a typo on the TOTAL; if a pallet says NOT ON ANY MANIFEST, check the pages.</span>`);
     }
     if (tot) notes.push(`<span class="muted">TOTAL ${tot.pieces ? `${esc(tot.pieces)} pcs` : ''}${tot.pieces && tot.weight ? ' · ' : ''}${tot.weight ? `${esc(tot.weight)} lb` : ''}</span>`);
     if (dupes.length) notes.push(`<span class="muted">Page ${[...new Set(dupes)].join(', ')} scanned twice</span>`);
-    if (!missing.length && hasLast && !short) notes.unshift('<span class="ok">✓ All pages</span>');
+    if (!missing.length && hasLast) notes.unshift('<span class="ok">✓ All pages</span>');
     out.push(`<div class="mf"><div class="mf-top"><b>Manifest ${esc(num)}</b>${list[0].origin ? ` <span class="muted">· ${esc(list[0].origin)}</span>` : ''}</div><div class="mf-pages">${list.map(chip).join('')}</div><div class="mf-notes">${notes.join(' · ')}</div></div>`);
   }
   if (loose.length) out.push(`<div class="mf"><div class="mf-top"><b>${loose.some((p) => p.status === 'ok') ? 'Header not read' : 'Photos'}</b></div><div class="mf-pages">${loose.map(chip).join('')}</div></div>`);
