@@ -127,11 +127,11 @@ const bad = () => { tone(220, 260, 0, 'sawtooth'); tone(180, 300, 0.32, 'sawtoot
 document.addEventListener('pointerdown', () => { if (audio?.state === 'suspended') audio.resume(); }, { passive: true });
 
 let toastTimer;
-function toast(text) {
+function toast(text, ms = 2600) {
   const el = $('toast');
   el.textContent = text; el.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { el.hidden = true; }, 2600);
+  toastTimer = setTimeout(() => { el.hidden = true; }, ms);
 }
 
 // Keep the screen awake while the app is open (where the phone allows it).
@@ -364,6 +364,8 @@ async function readManifest(id, blob) {
   }
 }
 
+// The page list folds away behind one summary line, so the stacks are close to the top.
+let pagesOpen = (() => { try { return localStorage.getItem('pallet-router-pages-open') === '1'; } catch { return false; } })();
 // Groups the pages by manifest#, so a missing page number or a missing last page stands out.
 function renderPages() {
   const pages = state.pages || [];
@@ -371,6 +373,7 @@ function renderPages() {
   if (!pages.length) { el.innerHTML = ''; return; }
   const groups = new Map();
   const loose = [];
+  let flagged = 0;
   for (const p of pages) {
     if (p.status === 'ok' && p.manifest) {
       if (!groups.has(p.manifest)) groups.set(p.manifest, []);
@@ -391,6 +394,7 @@ function renderPages() {
     const dupes = nums.filter((n, i) => nums.indexOf(n) !== i);
     const hasLast = list.some((p) => p.last);
     const notes = [];
+    if (missing.length || !hasLast) flagged += 1;
     if (missing.length) notes.push(`<span class="bad-t">⚠ Missing page ${missing.join(', ')}</span>`);
     if (!hasLast) notes.push('<span class="muted">Last page (TOTAL) not confirmed: check the paper</span>');
     const tot = list.find((p) => p.last && (p.pieces || p.weight));
@@ -408,7 +412,16 @@ function renderPages() {
   }
   if (loose.length) out.push(`<div class="mf"><div class="mf-top"><b>${loose.some((p) => p.status === 'ok') ? 'Header not read' : 'Photos'}</b></div><div class="mf-pages">${loose.map(chip).join('')}</div></div>`);
   const ok = pages.filter((p) => p.status === 'ok');
-  el.innerHTML = `<div class="hint small-hint">Manifest pages today: ${ok.length} read · ${ok.reduce((n, p) => n + (p.rows || 0), 0)} rows. Tap a page to see the photo and check the row count.</div>${out.join('')}`;
+  const failed = pages.filter((p) => p.status === 'failed').length;
+  const reading = pages.filter((p) => p.status === 'reading').length;
+  const flags = [reading ? `⏳ ${reading} reading` : '', failed ? `✕ ${failed} not read` : '', flagged ? `⚠ ${flagged} to check` : ''].filter(Boolean).join(' · ');
+  const summary = `<button class="pages-toggle" id="pages-toggle" aria-expanded="${pagesOpen}">${pagesOpen ? '▾ Hide' : '▸ Show'} manifest pages: ${ok.length} read · ${ok.reduce((n, p) => n + (p.rows || 0), 0)} rows${flags ? ` · <b class="${failed || flagged ? 'bad-t' : ''}">${flags}</b>` : ' · ✓'}</button>`;
+  el.innerHTML = summary + (pagesOpen ? `<div class="hint small-hint">Tap a page to see the photo and check the row count.</div>${out.join('')}` : '');
+  $('pages-toggle').onclick = () => {
+    pagesOpen = !pagesOpen;
+    try { localStorage.setItem('pallet-router-pages-open', pagesOpen ? '1' : '0'); } catch { /* ignore */ }
+    renderPages();
+  };
   el.querySelectorAll('[data-page]').forEach((b) => { b.onclick = () => showPage(b.dataset.page); });
   el.querySelectorAll('[data-reread]').forEach((b) => { b.onclick = () => readManifest(b.dataset.reread); });
 }
@@ -749,7 +762,9 @@ function remoteNews(before, after) {
     const mark = code.endsWith(MARK);
     const pro = mark ? code.slice(0, -MARK.length) : code;
     const d = after.drivers.find((x) => x.stops.some((s) => norm(s.pro) === norm(pro)));
-    const where = d ? ` → ${label(d)} stop ${d.stops.findIndex((s) => norm(s.pro) === norm(pro)) + 1}` : '';
+    const stop = d?.stops.find((s) => norm(s.pro) === norm(pro));
+    const a = stop?.addr?.name ? stop.addr : (after.pool || state.pool || []).find((x) => sameRow(x, pro));
+    const where = (d ? ` → ${label(d)} stop ${d.stops.indexOf(stop) + 1}` : '') + (a?.name ? ` · ${a.name}${a.street ? `, ${a.street}` : ''}` : '');
     return `${mark ? 'marked ' : 'pallet '}${pro}${where}`;
   });
   const parts = [];
@@ -768,7 +783,7 @@ function takeRemote(doc, quiet = false) {
   synced = canon(doc);
   render();
   const news = quiet ? '' : remoteNews(before, state);
-  if (news) { tone(660, 120, 0, 'sine'); buzz(60); toast(news); }
+  if (news) { tone(660, 120, 0, 'sine'); buzz(60); toast(news, 5000); }
 }
 
 async function syncNow() {
@@ -1169,6 +1184,14 @@ function heldHtml(r) {
   const day = new Date(r.heldSince).toLocaleDateString([], { weekday: 'short', month: 'numeric', day: 'numeric' });
   return `<div class="r-held">📦 HELD OVER · received ${esc(day)}</div>`;
 }
+// Where this pallet goes, right under the stop number: the stop's address, else the
+// manifest row for exactly this pro#, else a nudge to take the manifest photo.
+function palletAddr(stop, r) {
+  if (stop?.addr) return addrHtml(stop, true);
+  const row = (state.pool || []).find((x) => sameRow(x, r.pro) || sameRow(x, r.code));
+  if (row) return addrHtml({ pro: r.pro, addr: { name: row.name, street: row.street, city: row.city, from: 'manifest' } }, true);
+  return '<div class="r-addr muted">No address yet: take the manifest photo for this run</div>';
+}
 function renderPallets(st) {
   const el = $('result');
   const r = lastResult;
@@ -1190,9 +1213,9 @@ function renderPallets(st) {
       ${heldHtml(r)}
       <div class="r-big">Stop ${info.stop} of ${info.total}</div>
       <div class="r-mid">${info.where}</div>
+      ${palletAddr(d.stops[index], r)}
       <div class="r-small">${esc(r.code)}${r.count > 1 ? ` · pallet #${r.count} for this pro` : ''}</div>
       ${runStrip(d, index, st.scanned)}
-      ${d.stops[index] ? addrHtml(d.stops[index], true) : ''}
       ${d.stops[index]?.photo ? `<img class="r-photo" data-photo="${esc(d.stops[index].pro)}" data-view="${esc(d.stops[index].pro)}" alt="Address photo">` : ''}`;
     el.querySelectorAll('[data-view]').forEach((b) => { b.onclick = () => showPhoto(b.dataset.view); });
     wireStrip(el, d);
