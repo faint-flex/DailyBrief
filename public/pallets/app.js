@@ -751,13 +751,15 @@ async function post(input) {
 
 // What the other phone added since the last sync, as one short line (or '' for nothing).
 const stopKeys = (st) => new Set(st.drivers.flatMap((d) => d.stops.map((x) => `${d.id}|${norm(x.pro)}`)));
-const palletKeys = (st) => new Set(st.pallets.map((p) => String(p.code)));
+// A rescan of the same sticker is a new entry with its own time, so the key has both.
+const scanKey = (p) => `${p.code}|${p.at || 0}`;
+const palletKeys = (st) => new Set(st.pallets.map(scanKey));
 function remoteNews(before, after) {
   const oldStops = stopKeys(before);
   const oldPallets = palletKeys(before);
   const stops = [];
   for (const d of after.drivers) d.stops.forEach((x, i) => { if (!oldStops.has(`${d.id}|${norm(x.pro)}`)) stops.push(`${label(d)} stop ${i + 1}`); });
-  const pallets = after.pallets.filter((p) => !oldPallets.has(String(p.code))).map((p) => {
+  const pallets = after.pallets.filter((p) => !oldPallets.has(scanKey(p))).map((p) => {
     const code = String(p.code);
     const mark = code.endsWith(MARK);
     const pro = mark ? code.slice(0, -MARK.length) : code;
@@ -786,7 +788,7 @@ function takeRemote(doc, quiet = false) {
   // The other phone's newest pallet scan takes over the big card on the Pallets tab,
   // the same as a scan on this phone (most of the time only one phone is scanning).
   const seen = palletKeys(before);
-  const fresh = state.pallets.filter((p) => !seen.has(String(p.code)) && !String(p.code).endsWith(MARK))
+  const fresh = state.pallets.filter((p) => !seen.has(scanKey(p)) && !String(p.code).endsWith(MARK))
     .sort((a, b) => (a.at || 0) - (b.at || 0)).pop();
   // Pop it up even when this phone sits on another tab or has the camera open waiting
   // for the next pallet (the camera covers the card). Not while a stack is being
