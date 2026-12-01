@@ -711,7 +711,30 @@ async function post(input) {
   return { res, out };
 }
 
-function takeRemote(doc) {
+// What the other phone added since the last sync, as one short line (or '' for nothing).
+const stopKeys = (st) => new Set(st.drivers.flatMap((d) => d.stops.map((x) => `${d.id}|${norm(x.pro)}`)));
+const palletKeys = (st) => new Set(st.pallets.map((p) => String(p.code)));
+function remoteNews(before, after) {
+  const oldStops = stopKeys(before);
+  const oldPallets = palletKeys(before);
+  const stops = [];
+  for (const d of after.drivers) d.stops.forEach((x, i) => { if (!oldStops.has(`${d.id}|${norm(x.pro)}`)) stops.push(`${label(d)} stop ${i + 1}`); });
+  const pallets = after.pallets.filter((p) => !oldPallets.has(String(p.code))).map((p) => {
+    const code = String(p.code);
+    const mark = code.endsWith(MARK);
+    const pro = mark ? code.slice(0, -MARK.length) : code;
+    const d = after.drivers.find((x) => x.stops.some((s) => norm(s.pro) === norm(pro)));
+    const where = d ? ` → ${label(d)} stop ${d.stops.findIndex((s) => norm(s.pro) === norm(pro)) + 1}` : '';
+    return `${mark ? 'marked ' : 'pallet '}${pro}${where}`;
+  });
+  const parts = [];
+  if (stops.length) parts.push(stops.length === 1 ? `added ${stops[0]}` : `added ${stops.length} stops`);
+  if (pallets.length) parts.push(pallets.length === 1 ? pallets[0] : `scanned ${pallets.length} pallets`);
+  return parts.length ? `Other phone: ${parts.join(' · ')}` : '';
+}
+
+function takeRemote(doc, quiet = false) {
+  const before = { drivers: state.drivers, pallets: state.pallets };
   const merged = mergeDocs(state, doc);
   const { recentNames } = state;
   state = { ...merged, recentNames };
@@ -719,6 +742,8 @@ function takeRemote(doc) {
   try { localStorage.setItem(KEY, JSON.stringify(state)); } catch { /* ignore */ }
   synced = canon(doc);
   render();
+  const news = quiet ? '' : remoteNews(before, state);
+  if (news) { tone(660, 120, 0, 'sine'); buzz(60); toast(news); }
 }
 
 async function syncNow() {
@@ -753,7 +778,7 @@ async function startSharing() {
       if (res.status === 409) continue;
       if (!res.ok) throw new Error(out.error);
       share = { code, ver: out.ver }; saveShare();
-      takeRemote(out.doc); openShare();
+      takeRemote(out.doc, true); openShare();
       return;
     } catch { break; }
   }
@@ -769,7 +794,7 @@ async function joinSharing(code) {
     remember();
     share = { code, ver: out.ver }; saveShare();
     scanningId = null; lastResult = null;
-    takeRemote(out.doc);
+    takeRemote(out.doc, true);
     good(); toast(`Joined ${code}. You now see the same stacks.`);
     syncNow();
   } catch { bad(); toast('Could not join. Check the signal and try again.'); }
