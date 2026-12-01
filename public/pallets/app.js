@@ -127,11 +127,11 @@ const bad = () => { tone(220, 260, 0, 'sawtooth'); tone(180, 300, 0.32, 'sawtoot
 document.addEventListener('pointerdown', () => { if (audio?.state === 'suspended') audio.resume(); }, { passive: true });
 
 let toastTimer;
-function toast(text) {
+function toast(text, ms = 2600) {
   const el = $('toast');
   el.textContent = text; el.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { el.hidden = true; }, 2600);
+  toastTimer = setTimeout(() => { el.hidden = true; }, ms);
 }
 
 // Keep the screen awake while the app is open (where the phone allows it).
@@ -762,7 +762,9 @@ function remoteNews(before, after) {
     const mark = code.endsWith(MARK);
     const pro = mark ? code.slice(0, -MARK.length) : code;
     const d = after.drivers.find((x) => x.stops.some((s) => norm(s.pro) === norm(pro)));
-    const where = d ? ` → ${label(d)} stop ${d.stops.findIndex((s) => norm(s.pro) === norm(pro)) + 1}` : '';
+    const stop = d?.stops.find((s) => norm(s.pro) === norm(pro));
+    const a = stop?.addr?.name ? stop.addr : (after.pool || state.pool || []).find((x) => sameRow(x, pro));
+    const where = (d ? ` → ${label(d)} stop ${d.stops.indexOf(stop) + 1}` : '') + (a?.name ? ` · ${a.name}${a.street ? `, ${a.street}` : ''}` : '');
     return `${mark ? 'marked ' : 'pallet '}${pro}${where}`;
   });
   const parts = [];
@@ -781,7 +783,7 @@ function takeRemote(doc, quiet = false) {
   synced = canon(doc);
   render();
   const news = quiet ? '' : remoteNews(before, state);
-  if (news) { tone(660, 120, 0, 'sine'); buzz(60); toast(news); }
+  if (news) { tone(660, 120, 0, 'sine'); buzz(60); toast(news, 5000); }
 }
 
 async function syncNow() {
