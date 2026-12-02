@@ -358,6 +358,9 @@ async function readManifest(id, blob) {
       // An address fixed by hand before replaces what the manifest printed.
       const row = fixRow({ pro: r.pro, alt: r.alt || '', name: r.name, street: r.street, city: r.city, ...(r.shipper ? { shipper: r.shipper } : {}), at: Date.now() }, state.fixes);
       const i = state.pool.findIndex((p) => norm(p.pro) === norm(r.pro));
+      const had = i === -1 ? null : state.pool[i];
+      // A pro# whose address was fixed by hand keeps the fix, even if this read differs.
+      if (had?.fixedAt) Object.assign(row, { name: had.name, street: had.street, city: had.city, fixedAt: had.fixedAt, ...(had.orig ? { orig: had.orig } : {}) });
       if (i === -1) { state.pool.push(row); added += 1; } else state.pool[i] = row; // today's manifest wins
     }
     save(); good();
@@ -605,15 +608,23 @@ async function saveEdit() {
   if ((typed.name || typed.street) && (typed.name !== (before.name || '') || typed.street !== (before.street || '') || typed.city !== (before.city || ''))) {
     // Remember the fix, so it isn't typed again: for this pro# (the manifest row, kept
     // 7 days) and for the address as the manifest printed it (kept for good, both phones).
-    const orig = before.orig || (before.from !== 'typed' ? addrKey(before) : '');
+    // A "Guess" (one digit off) belongs to another pro#: fixing it must not change that one.
+    const orig = before.near ? '' : before.orig || (before.from !== 'typed' ? addrKey(before) : '');
     stop.addr = { ...typed, from: 'typed', ...(orig ? { orig } : {}) };
     const now = Date.now();
     if (orig) { state.fixes[orig] = { ...typed, at: now }; remembered = true; }
+    let mine = false;
     for (const r of state.pool) {
-      if (norm(r.pro) === norm(pro) || (r.alt && norm(r.alt) === norm(pro)) || (orig && (r.orig || addrKey(r)) === orig)) {
+      const same = norm(r.pro) === norm(pro) || (r.alt && norm(r.alt) === norm(pro));
+      if (same || (orig && (r.orig || addrKey(r)) === orig)) {
         Object.assign(r, typed, { fixedAt: now }, orig ? { orig } : {});
+        if (same) mine = true;
       }
     }
+    // Not on any manifest: keep it in the pool anyway, so a deleted and rescanned run
+    // (or this pallet held over to another day) gets the typed address back.
+    if (!mine) state.pool.push({ pro, alt: '', ...typed, at: now, fixedAt: now, ...(orig ? { orig } : {}) });
+    remembered = true;
   }
   const old = stop.pro;
   stop.pro = pro;
