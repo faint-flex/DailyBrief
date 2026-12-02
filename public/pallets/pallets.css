@@ -249,3 +249,35 @@ ol.stops li.asking { flex-wrap: wrap; }
 .r-remote { display: inline-block; background: rgba(0,0,0,.35); color: #fff; font-weight: 800; letter-spacing: .04em; font-size: 15px; border-radius: 999px; padding: 6px 14px; margin-bottom: 6px; }
 
 .held-tag { display: inline-block; margin-top: 2px; padding: 1px 8px; border-radius: 8px; background: #fff; color: #111; font-weight: 800; }
+
+/* Stacks tab: two driver tiles per row, so all the regular drivers fit on one screen.
+   Each tile has a colour edge, but the name, colour word and counts are written out. */
+.big.photo.slim { min-height: 52px; padding: 10px 14px; font-size: 18px; margin: 6px 0; }
+#pool-status { margin: 2px 0 6px; }
+.dgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 8px 0; }
+.dtile {
+  display: flex; flex-direction: column; align-items: flex-start; text-align: left; gap: 2px;
+  background: var(--card); border-radius: 14px; border-left: 10px solid var(--c, var(--line));
+  padding: 10px 10px 12px; min-width: 0; color: var(--text);
+}
+.dt-name { font-size: 21px; font-weight: 800; line-height: 1.1; overflow-wrap: anywhere; }
+.dt-col { font-size: 13px; color: var(--muted); }
+.dt-go { margin-top: 8px; color: #7fb0ff; font-size: 15px; font-weight: 700; }
+.dt-runs { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.dtile .run { min-height: 48px; padding: 6px 10px; border-radius: 10px; }
+.dtile .run b { font-size: 16px; }
+.dtile .run span { font-size: 13px; }
+.dtile .run.add { padding: 6px 8px; font-size: 15px; }
+.dt-bar { display: block; width: 100%; height: 10px; border-radius: 5px; background: #2a323b; margin-top: 10px; overflow: hidden; }
+.dt-bar i { display: block; height: 100%; background: repeating-linear-gradient(45deg, #e6edf3 0 5px, #9aa6b2 5px 10px); }
+.dt-count { font-size: 14px; color: #cfd8e3; margin-top: 3px; }
+.dtile.other { border-left-style: dashed; border-left-color: #5b6b80; }
+
+/* Stops search: letters tapped on screen (the scanner hides the phone keyboard) */
+.abc { margin: 8px 0; }
+.abc-row { display: flex; gap: 4px; margin-bottom: 4px; justify-content: center; }
+.abc-row button { flex: 1; max-width: 40px; min-height: 46px; background: #26303b; border-radius: 8px; font-size: 18px; font-weight: 800; padding: 0; }
+.abc-row button.fn { max-width: none; flex: 1.5; font-size: 15px; color: #cdd6e0; }
+.abc-row button.space { max-width: none; flex: 4; font-size: 15px; }
+.abc-row button.done { background: var(--accent); color: #fff; }
+.caret { color: var(--accent); font-weight: 400; }

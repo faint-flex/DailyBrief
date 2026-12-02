@@ -2,7 +2,7 @@
 // pallet stickers to see which driver and stop they belong to.
 // Everything is kept on this phone (localStorage). Works with a Bluetooth
 // scanner (it types like a keyboard and presses Enter) or the phone camera.
-import { norm, findStop, findExact, loadInfo, pairSheets, nearlySame, poolMatch, sameRow, offRunAddress, lookupAddress, addressBook } from './match.js';
+import { norm, findStop, findExact, loadInfo, pairSheets, nearlySame, poolMatch, sameRow, offRunAddress, lookupAddress, addressBook, searchStops, addrKey, fixRow } from './match.js';
 import { mergeDocs, mergeReceived, mergeRouted, noteRoutes, earlierVisit, canon, palletKey } from './merge.js';
 import { putPhoto, photoUrl, photoBlob, deletePhoto, clearPhotos, shrink } from './photos.js';
 
@@ -23,8 +23,8 @@ const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&
 const timeOf = (t) => new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 
 // ---------- state ----------
-function blank(pool = [], received = {}, routed = {}) {
-  return { pool, received, routed, pages: [], gone: {}, startedAt: Date.now(), drivers: [], pallets: [], recentNames: load()?.recentNames || [] };
+function blank(pool = [], received = {}, routed = {}, fixes = {}) {
+  return { pool, received, routed, fixes, pages: [], gone: {}, startedAt: Date.now(), drivers: [], pallets: [], recentNames: load()?.recentNames || [] };
 }
 const KEEP_DAYS = 7;
 // Addresses carry over between days by pro#: freight from yesterday's manifest can
@@ -52,6 +52,7 @@ state.gone = state.gone || {};
 state.pages = state.pages || [];
 state.received = state.received || {};
 state.routed = state.routed || {};
+state.fixes = state.fixes || {}; // hand-fixed addresses, kept between days (see saveEdit)
 noteRoutes(state.routed, state.drivers);
 // Pallets scanned before this was added count as received when they were scanned.
 for (const p of state.pallets) { const k = norm(p.pro || p.code); if (k && !String(p.code).endsWith('✓') && !(k in state.received)) state.received[k] = p.at; }
@@ -211,9 +212,10 @@ function stackScan(code) {
 
 // ---------- address photos ----------
 let photoFor = null; // pro# the next photo belongs to
+// Addresses come from the manifest photos, so a scanned sheet no longer offers its own
+// address photo. A held-over sheet still says so right away.
 function offerPhoto(pro, stopNo, back = null) {
-  $('stack-msg').innerHTML = (back ? `<div class="r-held">${esc(backText(back))}</div>` : '') + `<button class="big photo" id="snap">📷 Photo of address · stop ${stopNo}</button>`;
-  $('snap').onclick = () => takePhoto(pro);
+  $('stack-msg').innerHTML = back ? `<div class="r-held">${esc(backText(back))}</div>` : '';
 }
 function takePhoto(pro) {
   photoFor = pro;
@@ -304,7 +306,7 @@ $('sheet-input').addEventListener('change', async () => {
 
 // One photo of the whole fanned-out stack fills in addresses for the stops
 // already scanned by barcode (the barcodes stay the source of truth for order).
-$('stack-photo').onclick = () => {
+if ($('stack-photo')) $('stack-photo').onclick = () => {
   const d = driverById(scanningId);
   if (!d || !d.stops.length) { toast('Scan the sheets first, then take the stack photo'); return; }
   $('stack-input').value = '';
@@ -353,8 +355,12 @@ async function readManifest(id, blob) {
     if (!out.rows.length) { save(); good(); toast(`Manifest ${out.manifest} page ${out.page || '?'}: TOTAL page, last page confirmed.${out.unsure ? ' If this page has stops on it, retake it.' : ''}`); return; }
     let added = 0;
     for (const r of out.rows) {
-      const row = { pro: r.pro, alt: r.alt || '', name: r.name, street: r.street, city: r.city, ...(r.shipper ? { shipper: r.shipper } : {}), at: Date.now() };
+      // An address fixed by hand before replaces what the manifest printed.
+      const row = fixRow({ pro: r.pro, alt: r.alt || '', name: r.name, street: r.street, city: r.city, ...(r.shipper ? { shipper: r.shipper } : {}), at: Date.now() }, state.fixes);
       const i = state.pool.findIndex((p) => norm(p.pro) === norm(r.pro));
+      const had = i === -1 ? null : state.pool[i];
+      // A pro# whose address was fixed by hand keeps the fix, even if this read differs.
+      if (had?.fixedAt) Object.assign(row, { name: had.name, street: had.street, city: had.city, fixedAt: had.fixedAt, ...(had.orig ? { orig: had.orig } : {}) });
       if (i === -1) { state.pool.push(row); added += 1; } else state.pool[i] = row; // today's manifest wins
     }
     save(); good();
@@ -454,7 +460,7 @@ function applyPool() {
       if (!row) continue;
       const near = sameRow(row, stop.pro) ? undefined : row.pro;
       if (from === 'manifest' && stop.addr.name === row.name && stop.addr.street === row.street && stop.addr.near === near) continue;
-      stop.addr = { name: row.name, street: row.street, city: row.city, from: 'manifest', near };
+      stop.addr = { name: row.name, street: row.street, city: row.city, from: 'manifest', near, ...(row.orig ? { orig: row.orig } : {}) };
       changed = true;
     }
   }
@@ -598,8 +604,27 @@ async function saveEdit() {
   // A typed address wins over the manifest and photos (applyPool leaves it alone).
   const typed = { name: $('addr-name').value.trim(), street: $('addr-street').value.trim(), city: $('addr-city').value.trim() };
   const before = stop.addr || {};
+  let remembered = false;
   if ((typed.name || typed.street) && (typed.name !== (before.name || '') || typed.street !== (before.street || '') || typed.city !== (before.city || ''))) {
-    stop.addr = { ...typed, from: 'typed' };
+    // Remember the fix, so it isn't typed again: for this pro# (the manifest row, kept
+    // 7 days) and for the address as the manifest printed it (kept for good, both phones).
+    // A "Guess" (one digit off) belongs to another pro#: fixing it must not change that one.
+    const orig = before.near ? '' : before.orig || (before.from !== 'typed' ? addrKey(before) : '');
+    stop.addr = { ...typed, from: 'typed', ...(orig ? { orig } : {}) };
+    const now = Date.now();
+    if (orig) { state.fixes[orig] = { ...typed, at: now }; remembered = true; }
+    let mine = false;
+    for (const r of state.pool) {
+      const same = norm(r.pro) === norm(pro) || (r.alt && norm(r.alt) === norm(pro));
+      if (same || (orig && (r.orig || addrKey(r)) === orig)) {
+        Object.assign(r, typed, { fixedAt: now }, orig ? { orig } : {});
+        if (same) mine = true;
+      }
+    }
+    // Not on any manifest: keep it in the pool anyway, so a deleted and rescanned run
+    // (or this pallet held over to another day) gets the typed address back.
+    if (!mine) state.pool.push({ pro, alt: '', ...typed, at: now, fixedAt: now, ...(orig ? { orig } : {}) });
+    remembered = true;
   }
   const old = stop.pro;
   stop.pro = pro;
@@ -610,7 +635,7 @@ async function saveEdit() {
   }
   closeEdit();
   save(); good(); render();
-  toast(`Saved ${pro}`);
+  toast(remembered ? `Saved ${pro}. This address is remembered for next time.` : `Saved ${pro}`);
 }
 
 // Same test as isLocal in src/pallet-read.js: anything else is out of the area (interline).
@@ -661,7 +686,7 @@ function openStack(id) {
   keepAwake();
 }
 
-$('add-driver').onclick = () => {
+function openDriverSheet() {
   const taken = new Set([...ROSTER, ...state.drivers.map((d) => d.name)].map((n) => n.toLowerCase()));
   const names = state.recentNames.filter((n) => !taken.has(n.toLowerCase())).slice(0, 16);
   $('name-chips').innerHTML = names.map((n) => `<button class="chip" data-name="${esc(n)}">${esc(n)}</button>`).join('');
@@ -669,7 +694,7 @@ $('add-driver').onclick = () => {
   $('driver-name').value = '';
   $('driver-sheet').hidden = false;
   if (!names.length) setTimeout(() => $('driver-name').focus(), 50);
-};
+}
 $('driver-cancel').onclick = () => { $('driver-sheet').hidden = true; };
 $('driver-start').onclick = () => startDriver($('driver-name').value);
 $('driver-name').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); startDriver($('driver-name').value); } });
@@ -744,7 +769,7 @@ $('new-day').onclick = () => {
   for (const d of state.drivers) gone[`d:${d.id}`] = now;
   for (const p of state.pallets) gone[`p:${palletKey(p)}`] = now;
   noteRoutes(state.routed, state.drivers);
-  state = blank(carryPool(), mergeReceived(state.received, {}, now - KEEP_DAYS * 86400000), mergeRouted(state.routed, {}, now - KEEP_DAYS * 86400000)); state.gone = gone; remember(); save(); lastResult = null; clearPhotos().catch(() => {}); render(); toast('New day started');
+  state = blank(carryPool(), mergeReceived(state.received, {}, now - KEEP_DAYS * 86400000), mergeRouted(state.routed, {}, now - KEEP_DAYS * 86400000), state.fixes); state.gone = gone; remember(); save(); lastResult = null; clearPhotos().catch(() => {}); render(); toast('New day started');
 };
 
 // ---------- sharing: two phones, one day ----------
@@ -1052,6 +1077,20 @@ function render() {
 
 // ---------- Stops: look up any pro#'s address, on a route or not ----------
 let lookupQuery = '';
+// Letter keyboard for the Stops search: the phone keyboard is hidden while the
+// Bluetooth scanner is connected, so names and streets are tapped in here.
+let abcOpen = false;
+$('abc-btn').onclick = () => { abcOpen = true; renderLookup(); };
+document.querySelectorAll('#abc button').forEach((b) => {
+  b.onclick = () => {
+    const k = b.dataset.k ?? b.textContent;
+    if (k === 'done') abcOpen = false;
+    else if (k === 'back') lookupQuery = lookupQuery.slice(0, -1);
+    else if (k === 'clear') lookupQuery = '';
+    else if (k === ' ' ? lookupQuery && !lookupQuery.endsWith(' ') : lookupQuery.length < 30) lookupQuery += k;
+    renderLookup();
+  };
+});
 let lookupFilter = 'all'; // 'all', 'route', 'off', or a day like '2026-11-16'
 const dayKey = (t) => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const dayName = (key) => {
@@ -1062,7 +1101,9 @@ const dayName = (key) => {
 function renderLookup() {
   if (tab !== 'lookup') return;
   const q = lookupQuery;
-  $('lookup-q').innerHTML = q ? `${esc(q)} <button class="clear-q" id="clear-q">✕ Clear</button>` : 'Scan or tap ⌨ to search a pro#';
+  $('lookup-q').innerHTML = q ? `${esc(q)}${abcOpen ? '<span class="caret">▏</span>' : ''} <button class="clear-q" id="clear-q">✕ Clear</button>` : 'Scan a pro#, or search a name or street';
+  $('abc').hidden = !abcOpen;
+  $('abc-btn').hidden = abcOpen;
   $('lookup-q').classList.toggle('empty', !q);
   if (q) $('clear-q').onclick = () => { lookupQuery = ''; render(); };
 
@@ -1078,13 +1119,15 @@ function renderLookup() {
     $('lookup-list').innerHTML = '<div class="empty">No stops yet. Take manifest photos or scan stacks on the Stacks tab.</div>';
     return;
   }
-  const found = q ? lookupAddress(state.drivers, state.pool, q, 50).filter(keep) : book.filter(keep).slice(0, 400);
+  const byWords = /[A-Za-z ]/.test(q);
+  const found = q ? searchStops(state.drivers, state.pool, q, 50).filter(keep) : book.filter(keep).slice(0, 400);
   if (!found.length) {
-    $('lookup-list').innerHTML = q && norm(q).length < 3 ? '<div class="empty">Keep typing…</div>'
-      : q ? `<div class="msg bad">No address saved for <b>${esc(q)}</b>${lookupFilter === 'all' ? '' : ' with this filter'}.</div>` : '<div class="empty">No stops for this filter.</div>';
+    $('lookup-list').innerHTML = q && q.replace(/[^0-9A-Za-z]/g, '').length < (byWords ? 2 : 3) ? '<div class="empty">Keep typing…</div>'
+      : q ? `<div class="msg bad">No stop matches <b>${esc(q)}</b>${lookupFilter === 'all' ? '' : ' with this filter'}.</div>` : '<div class="empty">No stops for this filter.</div>';
     return;
   }
-  $('lookup-list').innerHTML = (q ? '' : `<div class="hint small-hint">${found.length} stop${found.length === 1 ? '' : 's'}</div>`) + found.map((r) => {
+  const onRoute = found.filter((r) => r.driver).length;
+  $('lookup-list').innerHTML = `<div class="hint small-hint">${found.length} stop${found.length === 1 ? '' : 's'}${q ? ` · ${onRoute} on a route` : ''}</div>` + found.map((r) => {
     const route = r.driver
       ? `<span class="tag" style="background:${colorOf(r.driver)[0]}">${esc(label(r.driver))} · stop ${r.index + 1}</span>`
       : '<span class="tag off">Not on a route</span>';
@@ -1099,11 +1142,11 @@ function renderLookup() {
 
 function renderStacks(st) {
   const n = state.pool?.length || 0;
-  $('manifest-photo').textContent = readingManifests ? `⏳ Reading ${readingManifests} manifest${readingManifests === 1 ? '' : 's'}… tap to add another` : '📷 Manifest photo · addresses for every stop';
+  $('manifest-photo').textContent = readingManifests ? `⏳ Reading ${readingManifests} page${readingManifests === 1 ? '' : 's'}… tap to add another` : '📷 Manifest photo';
   const today = (state.pool || []).filter((r) => (r.at || 0) >= state.startedAt).length;
   const older = n - today;
   $('pool-status').textContent = n
-    ? `Address pool: ${today} pro#s from today's manifest${older ? `, ${older} kept from the last ${KEEP_DAYS} days` : ''}. Add more pages any time.`
+    ? `Addresses: ${today} from today's manifest${older ? ` + ${older} from the last ${KEEP_DAYS} days` : ''}`
     : 'Snap each manifest page once. Stops fill in their address by pro#.';
   renderPages();
   const noAddr = state.drivers.reduce((n, d) => n + d.stops.filter((s) => !s.addr?.name).length, 0);
@@ -1113,24 +1156,30 @@ function renderStacks(st) {
   // Regular drivers first (in roster order, even before a stack is scanned), then anyone else added today.
   const names = [...ROSTER];
   for (const d of state.drivers) if (!names.some((n) => sameName(n, d.name))) names.push(d.name);
+  // Two driver tiles per row, so all the regular drivers fit on one screen.
   $('stacks-list').innerHTML = names.map((name) => {
     const runs = runsOf(name);
     const i = rosterIndex(name);
     const [c, cname] = runs[0] ? colorOf(runs[0]) : COLORS[i >= 0 ? i : 0];
     if (!runs.length) {
-      return `<button class="driver todo" data-name="${esc(name)}" data-run="1"><span class="stripe" style="background:${c}"></span>
-        <span class="info"><span class="name">${esc(name)}</span><br><span class="meta">Tap to scan Run 1</span></span><span class="go">›</span></button>`;
+      return `<button class="dtile todo" style="--c:${c}" data-name="${esc(name)}" data-run="1"><span class="dt-name">${esc(name)}</span><span class="dt-col">${cname}</span><span class="dt-go">Tap to scan Run 1 ›</span></button>`;
     }
+    let have = 0; let total = 0;
     const chips = runs.map((d) => {
-      const have = d.stops.filter((s) => st.scanned.has(norm(s.pro))).length;
-      const pal = state.pallets.length && d.stops.length ? ` · ${have}/${d.stops.length} ✓` : '';
-      return `<button class="run" data-name="${esc(name)}" data-run="${d.run || 1}"><b>Run ${d.run || 1}</b><span>${readingStacks.has(d.id) ? '⏳ reading photo' : `${d.stops.length} stop${d.stops.length === 1 ? '' : 's'}${pal}`}</span></button>`;
+      const got = d.stops.filter((s) => st.scanned.has(norm(s.pro))).length;
+      have += got; total += d.stops.length;
+      const sub = readingStacks.has(d.id) ? '⏳ photo' : state.pallets.length && d.stops.length ? `${got}/${d.stops.length} ✓` : `${d.stops.length} stop${d.stops.length === 1 ? '' : 's'}`;
+      return `<button class="run" data-name="${esc(name)}" data-run="${d.run || 1}"><b>Run ${d.run || 1}</b><span>${sub}</span></button>`;
     }).join('');
     const next = freeRun(name);
-    return `<div class="driver"><span class="stripe" style="background:${c}"></span>
-      <div class="info"><span class="name">${esc(name)}</span> <span class="meta">${cname}</span>
-      <div class="runs">${chips}<button class="run add" data-name="${esc(name)}" data-run="${next}">+ Run ${next}</button></div></div></div>`;
-  }).join('');
+    const pct = total ? Math.round((have / total) * 100) : 0;
+    const progress = state.pallets.length && total
+      ? `<span class="dt-bar" aria-hidden="true"><i style="width:${pct}%"></i></span><span class="dt-count">${have} of ${total} pallets${have === total ? ' · all here ✓' : ''}</span>`
+      : `<span class="dt-count">${total} stop${total === 1 ? '' : 's'}</span>`;
+    return `<div class="dtile" style="--c:${c}"><span class="dt-name">${esc(name)}</span><span class="dt-col">${cname}</span>
+      <span class="dt-runs">${chips}<button class="run add" data-name="${esc(name)}" data-run="${next}">+ Run ${next}</button></span>${progress}</div>`;
+  }).join('') + '<button class="dtile other" id="add-driver"><span class="dt-name">+ Other</span><span class="dt-go">Add a driver</span></button>';
+  $('add-driver').onclick = openDriverSheet;
   $('stacks-list').querySelectorAll('[data-run]').forEach((b) => { b.onclick = () => startDriver(b.dataset.name, Number(b.dataset.run)); });
 }
 
@@ -1148,8 +1197,7 @@ function renderStackScan() {
   $('stack-next').textContent = `Next: ${d.name} Run ${(d.run || 1) + 1} →`;
   renderRunFix(d);
   const reading = readingStacks.has(d.id);
-  $('stack-photo').disabled = reading;
-  $('stack-photo').textContent = reading ? '⏳ Reading this stack photo… tap Done and keep going' : '📷 Photo of the whole stack · fill in addresses';
+  if (reading) $('stack-hint').textContent += ' (Reading the stack photo…)';
   const scannedPros = stopsStatus().scanned;
   const ask = numAsk && numAsk.driverId === d.id && d.stops[numAsk.index] ? numAsk.index : null;
   $('stack-stops').innerHTML = d.stops.map((s, i) => {
@@ -1160,8 +1208,7 @@ function renderStackScan() {
         <span class="num-ask-btns"><button class="yes" data-yes="${i}">${marked ? '↩ Yes, undo' : '✓ Yes'}</button><button class="no" data-no>Cancel</button></span></div>`
       : '';
     return `<li${confirm ? ' class="asking"' : ''}><button class="num${got ? ' got' : ''}" data-num="${i}" aria-label="Stop ${i + 1}: ${got ? (marked ? 'marked off by hand' : 'pallet scanned') : 'no pallet yet, tap to mark'}">${got ? '✓' : ''}${i + 1}</button><span class="pro"><button class="pro-edit" data-edit="${i}" aria-label="Edit pro number">${esc(s.pro)} <span class="pencil">✎</span></button>${backTag(s.pro)}${addrHtml(s)}</span>${
-    s.photo ? `<img class="thumb" data-photo="${esc(s.pro)}" data-view="${esc(s.pro)}" alt="Address photo">`
-      : `<button class="snap-sm" data-snap="${esc(s.pro)}" aria-label="Take address photo">📷</button>`
+    s.photo ? `<img class="thumb" data-photo="${esc(s.pro)}" data-view="${esc(s.pro)}" alt="Sheet photo">` : ''
   }<button class="x" data-i="${i}" aria-label="Remove">✕</button>${confirm}</li>`;
   }).reverse().join('');
   $('stack-stops').querySelectorAll('[data-num]').forEach((b) => {

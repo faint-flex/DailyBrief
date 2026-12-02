@@ -170,3 +170,65 @@ export function addressBook(drivers, pool) {
   }
   return [...byPro.values()].sort((a, b) => (b.at || 0) - (a.at || 0) || norm(a.pro).localeCompare(norm(b.pro)));
 }
+
+const words = (s) => String(s || '').toUpperCase().replace(/[^0-9A-Z]+/g, ' ').trim();
+
+/** Key for an address as the manifest printed it: name + street, case and punctuation ignored. '' when both are blank. */
+export function addrKey(a) {
+  const n = words(a?.name); const st = words(a?.street);
+  return n || st ? `${n}|${st}` : '';
+}
+
+/**
+ * The same store printed a little differently another week ("3200 LAS VEGAS BLVD S"
+ * vs "3200 S LAS VEGAS BLVD"): same name and same street number. Only when exactly
+ * one saved fix fits, so two stores on one street never mix.
+ */
+function looseFix(k, fixes) {
+  const [name, street] = k.split('|');
+  const num = (street.match(/\d+/) || [''])[0];
+  if (!name || !num) return '';
+  const fits = Object.keys(fixes).filter((x) => { const [n, st] = x.split('|'); return n === name && (st.match(/\d+/) || [''])[0] === num; });
+  return fits.length === 1 ? fits[0] : '';
+}
+
+/**
+ * Applies a saved hand fix to a manifest row: when the row's printed name + street
+ * was fixed before, the fixed address is used. The row keeps `orig` (the printed key)
+ * so fixing it again replaces the same fix.
+ */
+export function fixRow(row, fixes = {}) {
+  let k = row?.orig || addrKey(row);
+  if (k && !fixes[k]) k = looseFix(k, fixes) || k;
+  const f = k && fixes[k];
+  if (!f) return row;
+  return { ...row, name: f.name, street: f.street, city: f.city, orig: k };
+}
+
+/**
+ * Stops tab search: a pro# (digits only) or words from the name, street or city
+ * ("mgm", "eastern 6625"). Every word must appear in the name, street or city;
+ * a pallet with no pro# sticker can still be found by what is written on it.
+ * Pro# hits keep their ranks 0-2 from lookupAddress. Word hits rank 3 when the
+ * name starts with the first word, 4 when a word starts a word, else 5; a stop
+ * on a route comes before one that is not. At most `limit` results.
+ */
+export function searchStops(drivers, pool, query, limit = 50) {
+  const q = words(query);
+  if (!q) return [];
+  const byPro = /^\d+$/.test(q) ? lookupAddress(drivers, pool, q, limit) : [];
+  const seen = new Set(byPro.map((r) => norm(r.pro)));
+  const terms = q.split(' ');
+  if (terms.join('').length < 2) return byPro;
+  const hits = [];
+  for (const r of addressBook(drivers, pool)) {
+    if (seen.has(norm(r.pro))) continue;
+    const name = words(r.name);
+    const hay = ` ${name} ${words(r.street)} ${words(r.city)} `;
+    if (!terms.every((t) => hay.includes(t))) continue;
+    const rank = name.startsWith(terms[0]) ? 3 : terms.some((t) => hay.includes(` ${t}`)) ? 4 : 5;
+    hits.push({ ...r, rank });
+  }
+  hits.sort((a, b) => a.rank - b.rank || (b.driver ? 1 : 0) - (a.driver ? 1 : 0) || (b.at || 0) - (a.at || 0));
+  return [...byPro, ...hits].slice(0, limit);
+}

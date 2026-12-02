@@ -22,12 +22,11 @@
   <main>
     <!-- Stacks: one per driver, scanned top sheet first -->
     <section id="tab-stacks" class="tab">
-      <button class="big photo" id="manifest-photo">📷 Manifest photo · addresses for every stop</button>
+      <button class="big photo slim" id="manifest-photo">📷 Manifest photo</button>
       <p class="hint small-hint" id="pool-status"></p>
       <div id="pages"></div>
       <button class="small ghost no-addr" id="no-addr" hidden></button>
-      <div id="stacks-list"></div>
-      <button class="big ghost" id="add-driver">+ Other driver</button>
+      <div id="stacks-list" class="dgrid"></div>
       <button class="big ghost" id="share-btn">🔗 Share with a coworker</button>
       <div class="foot">
         <button class="small ghost" id="new-day">Start a new day</button>
@@ -46,7 +45,6 @@
       </div>
       <button class="big ghost" id="stack-next">Next run →</button>
       <button class="big photo" id="sheet-photo">📷 Add a sheet with no barcode</button>
-      <button class="big photo" id="stack-photo">📷 Photo of the whole stack · fill in addresses</button>
       <div class="run-fix" id="stack-runfix"></div>
       <button class="small ghost danger" id="stack-delete">Delete this stack</button>
     </section>
@@ -64,6 +62,14 @@
     <!-- Stops: look up the address for any pro# -->
     <section id="tab-lookup" class="tab" hidden>
       <div class="display" id="lookup-q"></div>
+      <button class="big ghost" id="abc-btn">🔎 Search by name or street</button>
+      <div class="abc" id="abc" hidden>
+        <div class="abc-row"><button>1</button><button>2</button><button>3</button><button>4</button><button>5</button><button>6</button><button>7</button><button>8</button><button>9</button><button>0</button></div>
+        <div class="abc-row"><button>Q</button><button>W</button><button>E</button><button>R</button><button>T</button><button>Y</button><button>U</button><button>I</button><button>O</button><button>P</button></div>
+        <div class="abc-row"><button>A</button><button>S</button><button>D</button><button>F</button><button>G</button><button>H</button><button>J</button><button>K</button><button>L</button></div>
+        <div class="abc-row"><button>Z</button><button>X</button><button>C</button><button>V</button><button>B</button><button>N</button><button>M</button><button data-k="back" class="fn" aria-label="Delete">⌫</button></div>
+        <div class="abc-row"><button data-k="clear" class="fn">Clear</button><button data-k=" " class="space">Space</button><button data-k="done" class="fn done">Done</button></div>
+      </div>
       <div class="chips filters" id="lookup-filters"></div>
       <div id="lookup-list"></div>
     </section>

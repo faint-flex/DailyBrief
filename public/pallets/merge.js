@@ -79,14 +79,32 @@ export function earlierVisit(routed = {}, received = {}, pro, startedAt = 0, now
   return null;
 }
 
+// A row fixed by hand counts as changed when it was fixed (fixedAt), so the fix wins.
+const rowTime = (r) => Math.max(r.at || 0, r.fixedAt || 0);
 function mergePool(a = [], b = []) {
   const byPro = new Map();
   for (const r of [...a, ...b]) {
     const k = norm(r.pro);
     const have = byPro.get(k);
-    if (!have || (r.at || 0) > (have.at || 0)) byPro.set(k, r);
+    if (!have || rowTime(r) > rowTime(have)) byPro.set(k, r);
   }
   return [...byPro.values()].sort((x, y) => (x.at || 0) - (y.at || 0) || norm(x.pro).localeCompare(norm(y.pro)));
+}
+
+/**
+ * Hand-fixed addresses: printed key (addrKey) -> { name, street, city, at }. The newest
+ * fix of a key wins. Kept for good (they are small), so a regular customer the
+ * manifest prints wrong is fixed once.
+ */
+export function mergeFixes(a = {}, b = {}) {
+  const out = {};
+  for (const src of [a, b]) {
+    for (const [k, v] of Object.entries(src || {})) {
+      if (!v || typeof v.at !== 'number') continue;
+      if (!out[k] || v.at > out[k].at || (v.at === out[k].at && JSON.stringify(v) > JSON.stringify(out[k]))) out[k] = { name: String(v.name || ''), street: String(v.street || ''), city: String(v.city || ''), at: v.at };
+    }
+  }
+  return Object.fromEntries(Object.keys(out).sort().map((k) => [k, out[k]]));
 }
 
 function pickNewer(x, y) {
@@ -106,6 +124,7 @@ export function shareable(s) {
     gone: s.gone || {},
     received: s.received || {},
     routed: s.routed || {},
+    fixes: s.fixes || {},
   };
 }
 
@@ -116,9 +135,10 @@ export function mergeDocs(a, b) {
   const pool = mergePool(a.pool, b.pool).filter((r) => !r.at || r.at >= cutoff);
   const received = mergeReceived(a.received, b.received, cutoff);
   const routed = mergeRouted(a.routed, b.routed, cutoff);
+  const fixes = mergeFixes(a.fixes, b.fixes);
   if (Math.abs(a.startedAt - b.startedAt) > SAME_SHIFT) {
     const newer = b.startedAt > a.startedAt ? b : a;
-    return { ...mergeDocs(newer, newer), pool, received, routed };
+    return { ...mergeDocs(newer, newer), pool, received, routed, fixes };
   }
   const gone = { ...a.gone };
   for (const [k, v] of Object.entries(b.gone)) gone[k] = Math.max(gone[k] || 0, v);
@@ -140,7 +160,7 @@ export function mergeDocs(a, b) {
   for (const p of [...a.pages, ...b.pages]) if (!pages.has(p.id) || (p.at || 0) > (pages.get(p.id).at || 0)) pages.set(p.id, p);
   const keptPages = [...pages.values()].sort((x, y) => (x.at || 0) - (y.at || 0) || String(x.id).localeCompare(String(y.id)));
 
-  return { startedAt, drivers: keptDrivers, pallets: keptPallets, pool, pages: keptPages, gone, received, routed };
+  return { startedAt, drivers: keptDrivers, pallets: keptPallets, pool, pages: keptPages, gone, received, routed, fixes };
 }
 
 /** One fixed form, so two copies with the same content compare equal. */

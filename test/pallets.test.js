@@ -80,6 +80,29 @@ test('Stops lookup finds manifest addresses, route stops and partial pro#s', asy
   assert.equal(lookupAddress(drv, pool, '12').length, 0);
 });
 
+test('Stops search finds a stop by name, street or city and says whose route it is on', async () => {
+  const { searchStops } = await import('../public/pallets/match.js');
+  const pool = [
+    { pro: '980005646', name: 'ACUDOR', street: '4216 N PECOS RD', city: 'LAS VEGAS', at: 2 },
+    { pro: '006365941', name: 'MGM GRAND DOCK', street: '3799 S LAS VEGAS BLVD', city: 'LAS VEGAS', at: 1 },
+    { pro: '006365950', name: 'HOME DEPOT 3604', street: '6625 S EASTERN AVE', city: 'LAS VEGAS', at: 3 },
+    { pro: '006365951', name: 'GRAND CANYON PKWY STORAGE', street: '1 GRAND CANYON PKWY', city: 'LAS VEGAS', at: 4 },
+  ];
+  const drv = [{ id: 'r', name: 'Rudy', stops: [{ pro: '6365941' }] }];
+  const mgm = searchStops(drv, pool, 'mgm');
+  assert.equal(mgm.length, 1);
+  assert.equal(mgm[0].driver.name, 'Rudy');
+  assert.equal(mgm[0].index, 0);
+  assert.equal(searchStops(drv, pool, 'eastern 6625')[0].name, 'HOME DEPOT 3604'); // words in any order
+  assert.equal(searchStops(drv, pool, 'pecos')[0].driver, undefined); // not on a route
+  const grand = searchStops(drv, pool, 'grand');
+  assert.deepEqual(grand.map((r) => r.name), ['GRAND CANYON PKWY STORAGE', 'MGM GRAND DOCK']); // name starts with it first
+  assert.equal(searchStops(drv, pool, '6365941')[0].rank, 0); // a pro# still works
+  assert.equal(searchStops(drv, pool, '3799')[0].name, 'MGM GRAND DOCK'); // street number
+  assert.equal(searchStops(drv, pool, 'x').length, 0);
+  assert.equal(searchStops(drv, pool, 'zzz').length, 0);
+});
+
 test('the address book lists every stop once, newest first', async () => {
   const { addressBook } = await import('../public/pallets/match.js');
   const pool = [{ pro: '111111', name: 'A', at: 1 }, { pro: '222222', name: 'B', at: 3 }];
@@ -168,4 +191,37 @@ test('a pro# on an earlier day\'s manifest (pool) counts as held over', async ()
   assert.equal(earlierVisit({}, {}, '6370009', day2, day2 + 60000, pool), null);
   // A real route beats the manifest row.
   assert.equal(earlierVisit({ 6372502: { at: day1, name: 'Rudy' } }, {}, '6372502', day2, day2 + 1, pool).name, 'Rudy');
+});
+
+test('an address fixed by hand is used again when the manifest prints it the same way', async () => {
+  const { fixRow, addrKey } = await import('../public/pallets/match.js');
+  const printed = { pro: '6365999', name: 'SPENCER GIFTS', street: '3200 LAS VEGAS BLVD S', city: 'LAS VEGAS' };
+  const k = addrKey(printed);
+  assert.equal(k, addrKey({ name: 'Spencer Gifts.', street: '3200 las vegas blvd s' })); // case and dots ignored
+  const fixes = { [k]: { name: 'SPENCER GIFTS #1043', street: '3200 LAS VEGAS BLVD S STE 1', city: 'LAS VEGAS', at: 5 } };
+  const row = fixRow(printed, fixes);
+  assert.equal(row.name, 'SPENCER GIFTS #1043');
+  assert.equal(row.orig, k);
+  assert.equal(row.pro, '6365999');
+  assert.equal(fixRow({ ...printed, name: 'OTHER' }, fixes).name, 'OTHER'); // only the same printed address
+  // Next week: new pro#, street printed a bit differently, same store number on the street.
+  assert.equal(fixRow({ pro: '6400001', name: 'SPENCER GIFTS', street: '3200 S LAS VEGAS BLVD', city: 'LV' }, fixes).name, 'SPENCER GIFTS #1043');
+  assert.equal(fixRow({ pro: '6400002', name: 'SPENCER GIFTS', street: '4300 MEADOWS LN', city: 'LV' }, fixes).name, 'SPENCER GIFTS'); // another store
+  assert.equal(addrKey({}), '');
+});
+
+test('hand fixes sync between phones and survive a new day', async () => {
+  const { mergeDocs, mergeFixes } = await import('../public/pallets/merge.js');
+  const f = mergeFixes({ k: { name: 'A', street: '', city: '', at: 1 } }, { k: { name: 'B', street: '', city: '', at: 2 }, j: { name: 'C', at: 3 } });
+  assert.equal(f.k.name, 'B'); // newest fix wins
+  assert.equal(f.j.name, 'C');
+  const day = Date.UTC(2026, 11, 2);
+  const yesterday = { startedAt: day - 86400000, drivers: [], pallets: [], pool: [], fixes: { k: { name: 'FIXED', street: '', city: '', at: day - 86400000 } } };
+  const today = { startedAt: day, drivers: [], pallets: [], pool: [], fixes: {} };
+  assert.equal(mergeDocs(yesterday, today).fixes.k.name, 'FIXED');
+  // A pool row fixed by hand beats the other phone's unfixed copy of the same pro#.
+  const a = { ...today, pool: [{ pro: '111111', name: 'RAW', at: day }] };
+  const b = { ...today, pool: [{ pro: '111111', name: 'FIXED', at: day, fixedAt: day + 60000 }] };
+  assert.equal(mergeDocs(a, b).pool[0].name, 'FIXED');
+  assert.equal(mergeDocs(b, a).pool[0].name, 'FIXED');
 });
