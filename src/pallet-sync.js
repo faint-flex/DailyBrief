@@ -2,11 +2,15 @@
 // Each code is one Durable Object (SQLite storage, in the free plan) that keeps
 // the merged day and a version number, so a phone with nothing new only polls.
 //
-//   POST /pallets/sync { code, ver, doc?, create? }
+//   POST /pallets/sync { code, ver, doc?, create?, wait? }
 //     -> { ver, doc? }   doc comes back when the phone's copy is out of date
+// wait: true (a phone with nothing new) holds the answer until the other phone sends
+// a change or WAIT_MS passes (long poll), so a scan shows on the other phone in well
+// under a second instead of on the next 3-second poll, with fewer requests.
 import { mergeDocs, canon } from '../public/pallets/merge.js';
 
 const MAX_BODY = 2 * 1024 * 1024;
+export const WAIT_MS = 20000;
 
 function json(body, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -48,11 +52,22 @@ export async function syncRoom(storage, input) {
 }
 
 export class PalletRoom {
-  constructor(ctx) { this.ctx = ctx; }
+  constructor(ctx) { this.ctx = ctx; this.waiters = new Set(); }
 
   async fetch(request) {
     const input = await request.json();
-    const { status, body } = await syncRoom(this.ctx.storage, input);
+    let { status, body } = await syncRoom(this.ctx.storage, input);
+    // A poll with nothing new waits here for the other phone's next change.
+    if (input.wait && !input.doc && status === 200 && !body.doc) {
+      await new Promise((resolve) => {
+        const done = () => { clearTimeout(timer); this.waiters.delete(done); resolve(); };
+        const timer = setTimeout(done, WAIT_MS);
+        this.waiters.add(done);
+      });
+      ({ status, body } = await syncRoom(this.ctx.storage, { ver: input.ver }));
+    } else if (input.doc && status === 200) {
+      for (const wake of [...this.waiters]) wake(); // a change: answer every waiting phone now
+    }
     // The phones stay linked day after day; a code is forgotten only after a year unused.
     if (status === 200) await this.ctx.storage.setAlarm(Date.now() + 365 * 86400000);
     return json(body, status);
