@@ -79,8 +79,23 @@ export function parseManifest(text) {
   if (!Array.isArray(list)) return null;
   const digits = (v) => clean(v).replace(/[^0-9A-Za-z]/g, '');
   const seen = new Map();
-  for (const x of list.slice(0, 120)) {
-    const row = { ...addrOf(x), pro: digits(x?.pro), alt: digits(x?.alt) };
+  const raw = list.slice(0, 120).map((x) => ({ x, pro: digits(x?.pro), alt: digits(x?.alt) }));
+  // Interline rows ("**I/L -") print the long line pro above the DDP pro. The model can
+  // take the line pro as "pro" and slide the DDP pro down onto a later interline row's
+  // "alt" (manifest 477611: MGM got 00509298990, Spencer 2184 three rows down got alt
+  // 980005947). A DDP-length alt on a row that already has a DDP pro belongs to the
+  // nearest row above it that has only a line pro.
+  const ddp = (v) => v.length >= 6 && v.length <= 9;
+  for (let i = 1; i < raw.length; i += 1) {
+    const cur = raw[i];
+    if (!(ddp(cur.pro) && ddp(cur.alt))) continue;
+    for (let j = i - 1; j >= 0; j -= 1) {
+      const up = raw[j];
+      if (up.pro.length >= 10 && !ddp(up.alt)) { [up.pro, up.alt, cur.alt] = [cur.alt, up.pro, '']; break; }
+    }
+  }
+  for (const { x, pro, alt } of raw) {
+    const row = { ...addrOf(x), pro, alt };
     // The DDP pro is 7 to 9 digits and a line pro is 10 or more: put them back if they came out swapped.
     if (row.pro.length >= 10 && row.alt.length >= 6 && row.alt.length <= 9) [row.pro, row.alt] = [row.alt, row.pro];
     if (CARRIER.test(row.name.toUpperCase()) && x?.alt) continue; // a carrier read as the consignee

@@ -201,3 +201,18 @@ test('an interline row to St George UT is kept; a swapped consignee/shipper row 
   const store = Array.from({ length: 6 }, (_, i) => ({ pro: String(6390020 + i * 7), name: 'SPENCER GIFTS 2184', street: '1770 RED CLIFFS DR' }));
   assert.equal(looksInvented(store, '477302'), false);
 });
+
+test('manifest 477611: interline MGM row gets its DDP pro back from the row below', async () => {
+  const { parseManifest } = await import('../src/pallet-read.js');
+  const fs = await import('node:fs');
+  // The live reader's answer for test/fixtures/manifest-477611.jpeg (12-2 on shift).
+  const text = fs.readFileSync(new URL('./fixtures/manifest-477611-llama.json', import.meta.url), 'utf8');
+  const rows = parseManifest(text);
+  assert.equal(rows.length, 12);
+  const mgm = rows.find((r) => r.name.startsWith('MGM'));
+  assert.equal(mgm.pro, '980005947');
+  assert.equal(mgm.alt, '00509298990');
+  const stg = rows.find((r) => r.pro === '5236495');
+  assert.equal(stg.alt, '');
+  assert.match(stg.city, /SAINT GEORGE/);
+});
