@@ -1164,20 +1164,17 @@ function renderStacks(st) {
     if (!runs.length) {
       return `<button class="dtile todo" style="--c:${c}" data-name="${esc(name)}" data-run="1"><span class="dt-name">${esc(name)}</span><span class="dt-col">${cname}</span><span class="dt-go">Tap to scan Run 1 ›</span></button>`;
     }
-    let have = 0; let total = 0;
-    const chips = runs.map((d) => {
+    // One row per run: tap it to open that run; its own bar and "4/7" show its pallets.
+    const rows = runs.map((d) => {
       const got = d.stops.filter((s) => st.scanned.has(norm(s.pro))).length;
-      have += got; total += d.stops.length;
-      const sub = readingStacks.has(d.id) ? '⏳ photo' : state.pallets.length && d.stops.length ? `${got}/${d.stops.length} ✓` : `${d.stops.length} stop${d.stops.length === 1 ? '' : 's'}`;
-      return `<button class="run" data-name="${esc(name)}" data-run="${d.run || 1}"><b>Run ${d.run || 1}</b><span>${sub}</span></button>`;
+      const n = d.stops.length;
+      const pct = n ? Math.round((got / n) * 100) : 0;
+      const sub = readingStacks.has(d.id) ? '⏳ photo' : state.pallets.length && n ? `${got}/${n}${got === n ? ' ✓' : ''}` : `${n} stop${n === 1 ? '' : 's'}`;
+      return `<button class="run-row" data-name="${esc(name)}" data-run="${d.run || 1}"><span class="rr-top"><b>Run ${d.run || 1}</b><span>${sub}</span></span>${state.pallets.length && n ? `<span class="dt-bar" aria-hidden="true"><i style="width:${pct}%"></i></span>` : ''}</button>`;
     }).join('');
     const next = freeRun(name);
-    const pct = total ? Math.round((have / total) * 100) : 0;
-    const progress = state.pallets.length && total
-      ? `<span class="dt-bar" aria-hidden="true"><i style="width:${pct}%"></i></span><span class="dt-count">${have} of ${total} pallets${have === total ? ' · all here ✓' : ''}</span>`
-      : `<span class="dt-count">${total} stop${total === 1 ? '' : 's'}</span>`;
     return `<div class="dtile" style="--c:${c}"><span class="dt-name">${esc(name)}</span><span class="dt-col">${cname}</span>
-      <span class="dt-runs">${chips}<button class="run add" data-name="${esc(name)}" data-run="${next}">+ Run ${next}</button></span>${progress}</div>`;
+      <span class="dt-rows">${rows}</span><button class="run add" data-name="${esc(name)}" data-run="${next}">+ Run ${next}</button></div>`;
   }).join('') + '<button class="dtile other" id="add-driver"><span class="dt-name">+ Other</span><span class="dt-go">Add a driver</span></button>';
   $('add-driver').onclick = openDriverSheet;
   $('stacks-list').querySelectorAll('[data-run]').forEach((b) => { b.onclick = () => startDriver(b.dataset.name, Number(b.dataset.run)); });
