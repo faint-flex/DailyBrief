@@ -63,15 +63,19 @@ export function noteRoutes(routed, drivers, now = Date.now()) {
 /**
  * Was this pro# here on an earlier day? Earlier = before today's New day, or more
  * than 12 hours ago (in case New day wasn't tapped). Returns { at, name } (name is ''
- * when only the pallet was scanned, not its sheet) or null.
+ * when only the pallet was scanned, not its sheet; seen: true when it was only on an
+ * earlier day's manifest or stack address) or null.
  */
-export function earlierVisit(routed = {}, received = {}, pro, startedAt = 0, now = Date.now()) {
+export function earlierVisit(routed = {}, received = {}, pro, startedAt = 0, now = Date.now(), pool = []) {
   const k = norm(pro);
   if (!k) return null;
   const before = (t) => typeof t === 'number' && (t < startedAt || now - t > SAME_SHIFT);
   const r = routed[k];
   if (r && before(r.at)) return { at: r.at, name: r.name || '' };
   if (before(received[k])) return { at: received[k], name: '' };
+  // Older days' manifest pages and stack addresses (kept 7 days in the pool) also count.
+  const row = (pool || []).find((x) => before(x.at) && (norm(x.pro) === k || (x.alt && norm(x.alt) === k)));
+  if (row) return { at: row.at, name: '', seen: true };
   return null;
 }
 

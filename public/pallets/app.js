@@ -204,7 +204,7 @@ function stackScan(code) {
     };
     return;
   }
-  const back = earlierVisit(state.routed, state.received, code, state.startedAt);
+  const back = earlierVisit(state.routed, state.received, code, state.startedAt, Date.now(), state.pool);
   driver.stops.push({ pro: code, at: Date.now() });
   save(); good(); offerPhoto(code, driver.stops.length, back); render();
 }
@@ -905,7 +905,7 @@ function showRemotePallet(p) {
   const hit = findStop(state.drivers, code);
   const rk = norm(hit ? hit.driver.stops[hit.index].pro : code);
   const firstAt = state.received[rk];
-  const heldSince = earlierVisit(state.routed, state.received, rk, state.startedAt);
+  const heldSince = earlierVisit(state.routed, state.received, rk, state.startedAt, Date.now(), state.pool);
   if (hit) {
     const pro = hit.driver.stops[hit.index].pro;
     const count = state.pallets.filter((x) => { const h = findStop(state.drivers, String(x.code)); return h && norm(h.driver.stops[h.index].pro) === norm(pro); }).length;
@@ -927,7 +927,7 @@ function palletScan(code) {
   // Remember when this pro# first came off a truck. If that was before today, it was held over.
   const rk = norm(entry.pro || code);
   const firstAt = state.received[rk];
-  const heldSince = earlierVisit(state.routed, state.received, rk, state.startedAt);
+  const heldSince = earlierVisit(state.routed, state.received, rk, state.startedAt, Date.now(), state.pool);
   if (!firstAt) state.received[rk] = entry.at;
   save();
   if (hit) {
@@ -1236,14 +1236,14 @@ function wireStrip(el, d) {
 }
 const dayOf = (t) => new Date(t).toLocaleDateString([], { weekday: 'short', month: 'numeric', day: 'numeric' });
 /** "Was on Rudy's route Tue 12/1" / "received Mon 11/30" for a pro# seen on an earlier day. */
-const backText = (v) => (v.name ? `📦 HELD OVER · was on ${v.name}'s route ${dayOf(v.at)}` : `📦 HELD OVER · received ${dayOf(v.at)}`);
+const backText = (v) => (v.name ? `📦 HELD OVER · was on ${v.name}'s route ${dayOf(v.at)}` : v.seen ? `📦 HELD OVER · on the ${dayOf(v.at)} paperwork` : `📦 HELD OVER · received ${dayOf(v.at)}`);
 function heldHtml(r) {
   return r.heldSince ? `<div class="r-held">${esc(backText(r.heldSince))}</div>` : '';
 }
 /** Small tag on a stop in the stack list when its sheet was on an earlier day's route. */
 function backTag(pro) {
-  const v = earlierVisit(state.routed, state.received, pro, state.startedAt);
-  return v ? `<div class="addr held-tag">📦 Held over · ${esc(v.name ? `${v.name} ${dayOf(v.at)}` : `received ${dayOf(v.at)}`)}</div>` : '';
+  const v = earlierVisit(state.routed, state.received, pro, state.startedAt, Date.now(), state.pool);
+  return v ? `<div class="addr held-tag">📦 Held over · ${esc(v.name ? `${v.name} ${dayOf(v.at)}` : v.seen ? `on ${dayOf(v.at)} paperwork` : `received ${dayOf(v.at)}`)}</div>` : '';
 }
 // Where this pallet goes, right under the stop number: the stop's address, else the
 // manifest row for exactly this pro#, else a nudge to take the manifest photo.
