@@ -84,7 +84,7 @@ function save() {
   stamp();
   noteRoutes(state.routed, state.drivers); // every sheet on a stack: remembered for 7 days
   try { localStorage.setItem(KEY, JSON.stringify(state)); } catch { toast('Could not save on this phone'); }
-  if (share.code) { clearTimeout(pushTimer); pushTimer = setTimeout(syncNow, 300); }
+  if (share.code) { clearTimeout(pushTimer); pushTimer = setTimeout(syncNow, 50); }
 }
 
 let tab = 'stacks';
@@ -843,8 +843,29 @@ async function syncNow() {
     if (again) { again = false; setTimeout(syncNow, 200); }
   }
 }
-setInterval(() => { if (share.code && document.visibilityState === 'visible') syncNow(); }, 3000);
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') syncNow(); });
+// Listening: one request at a time waits on the server until the other phone sends a
+// change (or 20 s pass), then this phone takes it right away. The 3-second check stays
+// as a backup and to send this phone's own changes if a push failed.
+let listening = false;
+async function listen() {
+  if (listening || !share.code || document.visibilityState !== 'visible') return;
+  listening = true;
+  let ok = false;
+  try {
+    const { res, out } = await post({ code: share.code, ver: share.ver ?? -1, wait: true });
+    if (res.ok) {
+      ok = true;
+      if (out.doc && !syncing) takeRemote(out.doc);
+      else if (out.doc) again = true; // a push is on its way: it brings the merged copy back
+      if (!syncing && out.ver !== undefined) { share.ver = out.ver; saveShare(); }
+      if (canon(state) !== synced) syncNow();
+    }
+  } catch { /* offline: the 3-second check shows it */ }
+  listening = false;
+  setTimeout(listen, ok ? (syncing ? 150 : 0) : 3000);
+}
+setInterval(() => { if (share.code && document.visibilityState === 'visible') { if (!listening || canon(state) !== synced) syncNow(); listen(); } }, 3000);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { syncNow(); listen(); } });
 
 async function startSharing() {
   for (let i = 0; i < 5; i += 1) {

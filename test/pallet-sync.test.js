@@ -95,3 +95,21 @@ test('received pallets carry over to the next day and keep the earliest time', a
   assert.equal(m.received['2222222'], T + 1);
   assert.equal(m.received['1111111'], undefined); // older than a week
 });
+
+test('a waiting poll answers as soon as the other phone pushes', async () => {
+  const { PalletRoom } = await import('../src/pallet-sync.js');
+  const storage = { ...memory(), async setAlarm() {} };
+  const room = new PalletRoom({ storage });
+  const req = (b) => new Request('https://room/sync', { method: 'POST', body: JSON.stringify(b) });
+  const a = day({ drivers: [{ id: 'd1', name: 'Rudy', stops: [stop('1')], rev: T }] });
+  await room.fetch(req({ create: true, doc: a }));
+  const t0 = Date.now();
+  const waiting = room.fetch(req({ ver: 1, wait: true })).then((r) => r.json());
+  await new Promise((r) => setTimeout(r, 50));
+  const b = day({ drivers: [{ id: 'd1', name: 'Rudy', stops: [stop('1'), stop('2')], rev: T + 5 }] });
+  await room.fetch(req({ ver: 1, doc: b }));
+  const out = await waiting;
+  assert.equal(out.ver, 2);
+  assert.equal(out.doc.drivers[0].stops.length, 2);
+  assert.ok(Date.now() - t0 < 1000, 'answered right after the push, not after the 20 s wait');
+});
