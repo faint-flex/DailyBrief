@@ -159,3 +159,13 @@ test('Las Vegas-area addresses are local in any spelling the readers give; St Ge
     assert.equal(appLocal({ city }), false, `app: ${city}`);
   }
 });
+
+test('a pro# on an earlier day\'s manifest (pool) counts as held over', async () => {
+  const { earlierVisit } = await import('../public/pallets/merge.js');
+  const day2 = Date.UTC(2026, 11, 2, 12); const day1 = day2 - 86400000;
+  const pool = [{ pro: '6372502', name: 'PAMA LN', at: day1 }, { pro: '6370009', name: 'TODAY', at: day2 + 5 }];
+  assert.deepEqual(earlierVisit({}, {}, '006372502', day2, day2 + 60000, pool), { at: day1, name: '', seen: true });
+  assert.equal(earlierVisit({}, {}, '6370009', day2, day2 + 60000, pool), null);
+  // A real route beats the manifest row.
+  assert.equal(earlierVisit({ 6372502: { at: day1, name: 'Rudy' } }, {}, '6372502', day2, day2 + 1, pool).name, 'Rudy');
+});
