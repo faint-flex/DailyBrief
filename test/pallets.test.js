@@ -80,6 +80,29 @@ test('Stops lookup finds manifest addresses, route stops and partial pro#s', asy
   assert.equal(lookupAddress(drv, pool, '12').length, 0);
 });
 
+test('Stops search finds a stop by name, street or city and says whose route it is on', async () => {
+  const { searchStops } = await import('../public/pallets/match.js');
+  const pool = [
+    { pro: '980005646', name: 'ACUDOR', street: '4216 N PECOS RD', city: 'LAS VEGAS', at: 2 },
+    { pro: '006365941', name: 'MGM GRAND DOCK', street: '3799 S LAS VEGAS BLVD', city: 'LAS VEGAS', at: 1 },
+    { pro: '006365950', name: 'HOME DEPOT 3604', street: '6625 S EASTERN AVE', city: 'LAS VEGAS', at: 3 },
+    { pro: '006365951', name: 'GRAND CANYON PKWY STORAGE', street: '1 GRAND CANYON PKWY', city: 'LAS VEGAS', at: 4 },
+  ];
+  const drv = [{ id: 'r', name: 'Rudy', stops: [{ pro: '6365941' }] }];
+  const mgm = searchStops(drv, pool, 'mgm');
+  assert.equal(mgm.length, 1);
+  assert.equal(mgm[0].driver.name, 'Rudy');
+  assert.equal(mgm[0].index, 0);
+  assert.equal(searchStops(drv, pool, 'eastern 6625')[0].name, 'HOME DEPOT 3604'); // words in any order
+  assert.equal(searchStops(drv, pool, 'pecos')[0].driver, undefined); // not on a route
+  const grand = searchStops(drv, pool, 'grand');
+  assert.deepEqual(grand.map((r) => r.name), ['GRAND CANYON PKWY STORAGE', 'MGM GRAND DOCK']); // name starts with it first
+  assert.equal(searchStops(drv, pool, '6365941')[0].rank, 0); // a pro# still works
+  assert.equal(searchStops(drv, pool, '3799')[0].name, 'MGM GRAND DOCK'); // street number
+  assert.equal(searchStops(drv, pool, 'x').length, 0);
+  assert.equal(searchStops(drv, pool, 'zzz').length, 0);
+});
+
 test('the address book lists every stop once, newest first', async () => {
   const { addressBook } = await import('../public/pallets/match.js');
   const pool = [{ pro: '111111', name: 'A', at: 1 }, { pro: '222222', name: 'B', at: 3 }];

@@ -170,3 +170,33 @@ export function addressBook(drivers, pool) {
   }
   return [...byPro.values()].sort((a, b) => (b.at || 0) - (a.at || 0) || norm(a.pro).localeCompare(norm(b.pro)));
 }
+
+const words = (s) => String(s || '').toUpperCase().replace(/[^0-9A-Z]+/g, ' ').trim();
+
+/**
+ * Stops tab search: a pro# (digits only) or words from the name, street or city
+ * ("mgm", "eastern 6625"). Every word must appear in the name, street or city;
+ * a pallet with no pro# sticker can still be found by what is written on it.
+ * Pro# hits keep their ranks 0-2 from lookupAddress. Word hits rank 3 when the
+ * name starts with the first word, 4 when a word starts a word, else 5; a stop
+ * on a route comes before one that is not. At most `limit` results.
+ */
+export function searchStops(drivers, pool, query, limit = 50) {
+  const q = words(query);
+  if (!q) return [];
+  const byPro = /^\d+$/.test(q) ? lookupAddress(drivers, pool, q, limit) : [];
+  const seen = new Set(byPro.map((r) => norm(r.pro)));
+  const terms = q.split(' ');
+  if (terms.join('').length < 2) return byPro;
+  const hits = [];
+  for (const r of addressBook(drivers, pool)) {
+    if (seen.has(norm(r.pro))) continue;
+    const name = words(r.name);
+    const hay = ` ${name} ${words(r.street)} ${words(r.city)} `;
+    if (!terms.every((t) => hay.includes(t))) continue;
+    const rank = name.startsWith(terms[0]) ? 3 : terms.some((t) => hay.includes(` ${t}`)) ? 4 : 5;
+    hits.push({ ...r, rank });
+  }
+  hits.sort((a, b) => a.rank - b.rank || (b.driver ? 1 : 0) - (a.driver ? 1 : 0) || (b.at || 0) - (a.at || 0));
+  return [...byPro, ...hits].slice(0, limit);
+}

@@ -2,7 +2,7 @@
 // pallet stickers to see which driver and stop they belong to.
 // Everything is kept on this phone (localStorage). Works with a Bluetooth
 // scanner (it types like a keyboard and presses Enter) or the phone camera.
-import { norm, findStop, findExact, loadInfo, pairSheets, nearlySame, poolMatch, sameRow, offRunAddress, lookupAddress, addressBook } from './match.js';
+import { norm, findStop, findExact, loadInfo, pairSheets, nearlySame, poolMatch, sameRow, offRunAddress, lookupAddress, addressBook, searchStops } from './match.js';
 import { mergeDocs, mergeReceived, mergeRouted, noteRoutes, earlierVisit, canon, palletKey } from './merge.js';
 import { putPhoto, photoUrl, photoBlob, deletePhoto, clearPhotos, shrink } from './photos.js';
 
@@ -211,9 +211,10 @@ function stackScan(code) {
 
 // ---------- address photos ----------
 let photoFor = null; // pro# the next photo belongs to
+// Addresses come from the manifest photos, so a scanned sheet no longer offers its own
+// address photo. A held-over sheet still says so right away.
 function offerPhoto(pro, stopNo, back = null) {
-  $('stack-msg').innerHTML = (back ? `<div class="r-held">${esc(backText(back))}</div>` : '') + `<button class="big photo" id="snap">📷 Photo of address · stop ${stopNo}</button>`;
-  $('snap').onclick = () => takePhoto(pro);
+  $('stack-msg').innerHTML = back ? `<div class="r-held">${esc(backText(back))}</div>` : '';
 }
 function takePhoto(pro) {
   photoFor = pro;
@@ -304,7 +305,7 @@ $('sheet-input').addEventListener('change', async () => {
 
 // One photo of the whole fanned-out stack fills in addresses for the stops
 // already scanned by barcode (the barcodes stay the source of truth for order).
-$('stack-photo').onclick = () => {
+if ($('stack-photo')) $('stack-photo').onclick = () => {
   const d = driverById(scanningId);
   if (!d || !d.stops.length) { toast('Scan the sheets first, then take the stack photo'); return; }
   $('stack-input').value = '';
@@ -661,7 +662,7 @@ function openStack(id) {
   keepAwake();
 }
 
-$('add-driver').onclick = () => {
+function openDriverSheet() {
   const taken = new Set([...ROSTER, ...state.drivers.map((d) => d.name)].map((n) => n.toLowerCase()));
   const names = state.recentNames.filter((n) => !taken.has(n.toLowerCase())).slice(0, 16);
   $('name-chips').innerHTML = names.map((n) => `<button class="chip" data-name="${esc(n)}">${esc(n)}</button>`).join('');
@@ -669,7 +670,7 @@ $('add-driver').onclick = () => {
   $('driver-name').value = '';
   $('driver-sheet').hidden = false;
   if (!names.length) setTimeout(() => $('driver-name').focus(), 50);
-};
+}
 $('driver-cancel').onclick = () => { $('driver-sheet').hidden = true; };
 $('driver-start').onclick = () => startDriver($('driver-name').value);
 $('driver-name').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); startDriver($('driver-name').value); } });
@@ -1052,6 +1053,20 @@ function render() {
 
 // ---------- Stops: look up any pro#'s address, on a route or not ----------
 let lookupQuery = '';
+// Letter keyboard for the Stops search: the phone keyboard is hidden while the
+// Bluetooth scanner is connected, so names and streets are tapped in here.
+let abcOpen = false;
+$('abc-btn').onclick = () => { abcOpen = true; renderLookup(); };
+document.querySelectorAll('#abc button').forEach((b) => {
+  b.onclick = () => {
+    const k = b.dataset.k ?? b.textContent;
+    if (k === 'done') abcOpen = false;
+    else if (k === 'back') lookupQuery = lookupQuery.slice(0, -1);
+    else if (k === 'clear') lookupQuery = '';
+    else if (k === ' ' ? lookupQuery && !lookupQuery.endsWith(' ') : lookupQuery.length < 30) lookupQuery += k;
+    renderLookup();
+  };
+});
 let lookupFilter = 'all'; // 'all', 'route', 'off', or a day like '2026-11-16'
 const dayKey = (t) => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const dayName = (key) => {
@@ -1062,7 +1077,9 @@ const dayName = (key) => {
 function renderLookup() {
   if (tab !== 'lookup') return;
   const q = lookupQuery;
-  $('lookup-q').innerHTML = q ? `${esc(q)} <button class="clear-q" id="clear-q">✕ Clear</button>` : 'Scan or tap ⌨ to search a pro#';
+  $('lookup-q').innerHTML = q ? `${esc(q)}${abcOpen ? '<span class="caret">▏</span>' : ''} <button class="clear-q" id="clear-q">✕ Clear</button>` : 'Scan a pro#, or search a name or street';
+  $('abc').hidden = !abcOpen;
+  $('abc-btn').hidden = abcOpen;
   $('lookup-q').classList.toggle('empty', !q);
   if (q) $('clear-q').onclick = () => { lookupQuery = ''; render(); };
 
@@ -1078,13 +1095,15 @@ function renderLookup() {
     $('lookup-list').innerHTML = '<div class="empty">No stops yet. Take manifest photos or scan stacks on the Stacks tab.</div>';
     return;
   }
-  const found = q ? lookupAddress(state.drivers, state.pool, q, 50).filter(keep) : book.filter(keep).slice(0, 400);
+  const byWords = /[A-Za-z ]/.test(q);
+  const found = q ? searchStops(state.drivers, state.pool, q, 50).filter(keep) : book.filter(keep).slice(0, 400);
   if (!found.length) {
-    $('lookup-list').innerHTML = q && norm(q).length < 3 ? '<div class="empty">Keep typing…</div>'
-      : q ? `<div class="msg bad">No address saved for <b>${esc(q)}</b>${lookupFilter === 'all' ? '' : ' with this filter'}.</div>` : '<div class="empty">No stops for this filter.</div>';
+    $('lookup-list').innerHTML = q && q.replace(/[^0-9A-Za-z]/g, '').length < (byWords ? 2 : 3) ? '<div class="empty">Keep typing…</div>'
+      : q ? `<div class="msg bad">No stop matches <b>${esc(q)}</b>${lookupFilter === 'all' ? '' : ' with this filter'}.</div>` : '<div class="empty">No stops for this filter.</div>';
     return;
   }
-  $('lookup-list').innerHTML = (q ? '' : `<div class="hint small-hint">${found.length} stop${found.length === 1 ? '' : 's'}</div>`) + found.map((r) => {
+  const onRoute = found.filter((r) => r.driver).length;
+  $('lookup-list').innerHTML = `<div class="hint small-hint">${found.length} stop${found.length === 1 ? '' : 's'}${q ? ` · ${onRoute} on a route` : ''}</div>` + found.map((r) => {
     const route = r.driver
       ? `<span class="tag" style="background:${colorOf(r.driver)[0]}">${esc(label(r.driver))} · stop ${r.index + 1}</span>`
       : '<span class="tag off">Not on a route</span>';
@@ -1099,11 +1118,11 @@ function renderLookup() {
 
 function renderStacks(st) {
   const n = state.pool?.length || 0;
-  $('manifest-photo').textContent = readingManifests ? `⏳ Reading ${readingManifests} manifest${readingManifests === 1 ? '' : 's'}… tap to add another` : '📷 Manifest photo · addresses for every stop';
+  $('manifest-photo').textContent = readingManifests ? `⏳ Reading ${readingManifests} page${readingManifests === 1 ? '' : 's'}… tap to add another` : '📷 Manifest photo';
   const today = (state.pool || []).filter((r) => (r.at || 0) >= state.startedAt).length;
   const older = n - today;
   $('pool-status').textContent = n
-    ? `Address pool: ${today} pro#s from today's manifest${older ? `, ${older} kept from the last ${KEEP_DAYS} days` : ''}. Add more pages any time.`
+    ? `Addresses: ${today} from today's manifest${older ? ` + ${older} from the last ${KEEP_DAYS} days` : ''}`
     : 'Snap each manifest page once. Stops fill in their address by pro#.';
   renderPages();
   const noAddr = state.drivers.reduce((n, d) => n + d.stops.filter((s) => !s.addr?.name).length, 0);
@@ -1113,24 +1132,30 @@ function renderStacks(st) {
   // Regular drivers first (in roster order, even before a stack is scanned), then anyone else added today.
   const names = [...ROSTER];
   for (const d of state.drivers) if (!names.some((n) => sameName(n, d.name))) names.push(d.name);
+  // Two driver tiles per row, so all the regular drivers fit on one screen.
   $('stacks-list').innerHTML = names.map((name) => {
     const runs = runsOf(name);
     const i = rosterIndex(name);
     const [c, cname] = runs[0] ? colorOf(runs[0]) : COLORS[i >= 0 ? i : 0];
     if (!runs.length) {
-      return `<button class="driver todo" data-name="${esc(name)}" data-run="1"><span class="stripe" style="background:${c}"></span>
-        <span class="info"><span class="name">${esc(name)}</span><br><span class="meta">Tap to scan Run 1</span></span><span class="go">›</span></button>`;
+      return `<button class="dtile todo" style="--c:${c}" data-name="${esc(name)}" data-run="1"><span class="dt-name">${esc(name)}</span><span class="dt-col">${cname}</span><span class="dt-go">Tap to scan Run 1 ›</span></button>`;
     }
+    let have = 0; let total = 0;
     const chips = runs.map((d) => {
-      const have = d.stops.filter((s) => st.scanned.has(norm(s.pro))).length;
-      const pal = state.pallets.length && d.stops.length ? ` · ${have}/${d.stops.length} ✓` : '';
-      return `<button class="run" data-name="${esc(name)}" data-run="${d.run || 1}"><b>Run ${d.run || 1}</b><span>${readingStacks.has(d.id) ? '⏳ reading photo' : `${d.stops.length} stop${d.stops.length === 1 ? '' : 's'}${pal}`}</span></button>`;
+      const got = d.stops.filter((s) => st.scanned.has(norm(s.pro))).length;
+      have += got; total += d.stops.length;
+      const sub = readingStacks.has(d.id) ? '⏳ photo' : state.pallets.length && d.stops.length ? `${got}/${d.stops.length} ✓` : `${d.stops.length} stop${d.stops.length === 1 ? '' : 's'}`;
+      return `<button class="run" data-name="${esc(name)}" data-run="${d.run || 1}"><b>Run ${d.run || 1}</b><span>${sub}</span></button>`;
     }).join('');
     const next = freeRun(name);
-    return `<div class="driver"><span class="stripe" style="background:${c}"></span>
-      <div class="info"><span class="name">${esc(name)}</span> <span class="meta">${cname}</span>
-      <div class="runs">${chips}<button class="run add" data-name="${esc(name)}" data-run="${next}">+ Run ${next}</button></div></div></div>`;
-  }).join('');
+    const pct = total ? Math.round((have / total) * 100) : 0;
+    const progress = state.pallets.length && total
+      ? `<span class="dt-bar" aria-hidden="true"><i style="width:${pct}%"></i></span><span class="dt-count">${have} of ${total} pallets${have === total ? ' · all here ✓' : ''}</span>`
+      : `<span class="dt-count">${total} stop${total === 1 ? '' : 's'}</span>`;
+    return `<div class="dtile" style="--c:${c}"><span class="dt-name">${esc(name)}</span><span class="dt-col">${cname}</span>
+      <span class="dt-runs">${chips}<button class="run add" data-name="${esc(name)}" data-run="${next}">+ Run ${next}</button></span>${progress}</div>`;
+  }).join('') + '<button class="dtile other" id="add-driver"><span class="dt-name">+ Other</span><span class="dt-go">Add a driver</span></button>';
+  $('add-driver').onclick = openDriverSheet;
   $('stacks-list').querySelectorAll('[data-run]').forEach((b) => { b.onclick = () => startDriver(b.dataset.name, Number(b.dataset.run)); });
 }
 
@@ -1148,8 +1173,7 @@ function renderStackScan() {
   $('stack-next').textContent = `Next: ${d.name} Run ${(d.run || 1) + 1} →`;
   renderRunFix(d);
   const reading = readingStacks.has(d.id);
-  $('stack-photo').disabled = reading;
-  $('stack-photo').textContent = reading ? '⏳ Reading this stack photo… tap Done and keep going' : '📷 Photo of the whole stack · fill in addresses';
+  if (reading) $('stack-hint').textContent += ' (Reading the stack photo…)';
   const scannedPros = stopsStatus().scanned;
   const ask = numAsk && numAsk.driverId === d.id && d.stops[numAsk.index] ? numAsk.index : null;
   $('stack-stops').innerHTML = d.stops.map((s, i) => {
@@ -1160,8 +1184,7 @@ function renderStackScan() {
         <span class="num-ask-btns"><button class="yes" data-yes="${i}">${marked ? '↩ Yes, undo' : '✓ Yes'}</button><button class="no" data-no>Cancel</button></span></div>`
       : '';
     return `<li${confirm ? ' class="asking"' : ''}><button class="num${got ? ' got' : ''}" data-num="${i}" aria-label="Stop ${i + 1}: ${got ? (marked ? 'marked off by hand' : 'pallet scanned') : 'no pallet yet, tap to mark'}">${got ? '✓' : ''}${i + 1}</button><span class="pro"><button class="pro-edit" data-edit="${i}" aria-label="Edit pro number">${esc(s.pro)} <span class="pencil">✎</span></button>${backTag(s.pro)}${addrHtml(s)}</span>${
-    s.photo ? `<img class="thumb" data-photo="${esc(s.pro)}" data-view="${esc(s.pro)}" alt="Address photo">`
-      : `<button class="snap-sm" data-snap="${esc(s.pro)}" aria-label="Take address photo">📷</button>`
+    s.photo ? `<img class="thumb" data-photo="${esc(s.pro)}" data-view="${esc(s.pro)}" alt="Sheet photo">` : ''
   }<button class="x" data-i="${i}" aria-label="Remove">✕</button>${confirm}</li>`;
   }).reverse().join('');
   $('stack-stops').querySelectorAll('[data-num]').forEach((b) => {
