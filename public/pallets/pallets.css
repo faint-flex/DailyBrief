@@ -247,3 +247,5 @@ ol.stops li.asking { flex-wrap: wrap; }
 .run-fix { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 12px 0; }
 .pages-toggle { display: block; width: 100%; text-align: left; background: var(--card); color: var(--text); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; font-size: 16px; min-height: 48px; margin: 6px 0; }
 .r-remote { display: inline-block; background: rgba(0,0,0,.35); color: #fff; font-weight: 800; letter-spacing: .04em; font-size: 15px; border-radius: 999px; padding: 6px 14px; margin-bottom: 6px; }
+
+.held-tag { display: inline-block; margin-top: 2px; padding: 1px 8px; border-radius: 8px; background: #fff; color: #111; font-weight: 800; }

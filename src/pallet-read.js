@@ -122,7 +122,7 @@ export function looksInvented(rows, manifest = '') {
 /** True when an address is in the Las Vegas area, where every delivery from this terminal goes. */
 export function isLocal(a) {
   const t = `${a?.street || ''} ${a?.city || ''}`.toUpperCase();
-  return /\bNV\b|NEVADA|LAS VEGAS|HENDERSON|BOULDER CITY|\b89\d{3}\b/.test(t);
+  return /\bNV\b|NEVADA|LAS\s*VEG|VEGAS|\bN\.?\s?L\.?\s?V\b|\bL\.?\s?V\b|HENDERS|BOULDER\s*C|SUMMERLIN|SPRING VALLEY|\b89\d{3}\b/.test(t);
 }
 
 const addrOf = (x) => ({ name: clean(x?.name), street: clean(x?.street), city: clean(x?.city) });

@@ -114,3 +114,48 @@ test('a hand mark (pro# + ✓) matches its stop like a scan', async () => {
   const drv = [{ id: 'l', name: 'Leo', stops: [{ pro: '006360000' }, { pro: '006360001' }] }];
   assert.equal(findStop(drv, '6360001✓').index, 1);
 });
+
+test('a sheet on yesterday\'s route is flagged when it comes back on today\'s route', async () => {
+  const { noteRoutes, mergeRouted, earlierVisit, mergeDocs } = await import('../public/pallets/merge.js');
+  const H = 3600000;
+  const day1 = Date.UTC(2026, 11, 1, 12); // Tue 4 AM PT
+  // Day 1: Rudy's stack has Pama LN (006372502) at stop 3.
+  const routed = {};
+  noteRoutes(routed, [{ name: 'Rudy', stops: [{ pro: '006370001', at: day1 }, { pro: '006370002', at: day1 + 1 }, { pro: '006372502', at: day1 + 2 }] }]);
+  // Same shift: not flagged.
+  assert.equal(earlierVisit(routed, {}, '6372502', day1 - H, day1 + H), null);
+  // New day (state carried like the New day button does), day 2 shift.
+  const day2 = day1 + 24 * H;
+  const kept = mergeRouted(routed, {}, day2 - 7 * 24 * H);
+  const hit = earlierVisit(kept, {}, '006372502', day2, day2 + 60000);
+  assert.deepEqual(hit, { at: day1 + 2, name: 'Rudy' });
+  // Today's scan doesn't overwrite yesterday's.
+  noteRoutes(kept, [{ name: 'Rudy', stops: [{ pro: '006372502', at: day2 + 5 }] }]);
+  assert.equal(kept['6372502'].at, day1 + 2);
+  // New day not tapped: still flagged because it was more than 12 hours ago.
+  assert.ok(earlierVisit(routed, {}, '6372502', day1 - H, day2 + H));
+  // A fresh pro is not flagged; a pallet only received yesterday says received.
+  assert.equal(earlierVisit(kept, {}, '6379999', day2, day2 + 1), null);
+  assert.deepEqual(earlierVisit({}, { 6379999: day1 }, '006379999', day2, day2 + 1), { at: day1, name: '' });
+  // Two phones: the other phone's new day keeps routes; older than 8 days drop off.
+  const a = { startedAt: day1, drivers: [], pallets: [], routed: { 6372502: { at: day1, name: 'Rudy' }, 1111111: { at: day1 - 20 * 24 * H, name: 'Leo' } } };
+  const b = { startedAt: day2, drivers: [], pallets: [], routed: {} };
+  const m = mergeDocs(a, b);
+  assert.deepEqual(m.routed, { 6372502: { at: day1, name: 'Rudy' } });
+});
+
+test('Las Vegas-area addresses are local in any spelling the readers give; St George is not', async () => {
+  const { isLocal } = await import('../src/pallet-read.js');
+  const src = await import('node:fs').then((fs) => fs.readFileSync(new URL('../public/pallets/app.js', import.meta.url), 'utf8'));
+  const appRx = new RegExp(src.match(/const isLocalAddr = .*?\/(.*)\/\.test/)[1]);
+  const appLocal = (a) => appRx.test(`${a.street || ''} ${a.city || ''}`.toUpperCase());
+  const local = ['NORTH LAS VEGAS, NV 89030', 'N LAS VEGAS', 'NORTH LAS VEGA', 'NLV', 'N.L.V.', 'LASVEGAS', 'LAS VEGA5 NV', 'LAS VEGAS, NV 89101', 'HENDERSN', 'LV 89101', 'Las Vegas'];
+  for (const city of local) {
+    assert.ok(isLocal({ city }), city);
+    assert.ok(appLocal({ city }), `app: ${city}`);
+  }
+  for (const city of ['SAINT GEORGE, UT 84790-8144', 'ST GEORGE UT', 'PHOENIX, AZ 85043', 'VERNON, CA 90058']) {
+    assert.equal(isLocal({ city }), false, city);
+    assert.equal(appLocal({ city }), false, `app: ${city}`);
+  }
+});
