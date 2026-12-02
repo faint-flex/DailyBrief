@@ -3,7 +3,7 @@
 // Everything is kept on this phone (localStorage). Works with a Bluetooth
 // scanner (it types like a keyboard and presses Enter) or the phone camera.
 import { norm, findStop, findExact, loadInfo, pairSheets, nearlySame, poolMatch, sameRow, offRunAddress, lookupAddress, addressBook } from './match.js';
-import { mergeDocs, mergeReceived, canon, palletKey } from './merge.js';
+import { mergeDocs, mergeReceived, mergeRouted, noteRoutes, earlierVisit, canon, palletKey } from './merge.js';
 import { putPhoto, photoUrl, photoBlob, deletePhoto, clearPhotos, shrink } from './photos.js';
 
 const KEY = 'pallet-router-v1';
@@ -23,8 +23,8 @@ const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&
 const timeOf = (t) => new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 
 // ---------- state ----------
-function blank(pool = [], received = {}) {
-  return { pool, received, pages: [], gone: {}, startedAt: Date.now(), drivers: [], pallets: [], recentNames: load()?.recentNames || [] };
+function blank(pool = [], received = {}, routed = {}) {
+  return { pool, received, routed, pages: [], gone: {}, startedAt: Date.now(), drivers: [], pallets: [], recentNames: load()?.recentNames || [] };
 }
 const KEEP_DAYS = 7;
 // Addresses carry over between days by pro#: freight from yesterday's manifest can
@@ -51,6 +51,8 @@ state.pool = state.pool || [];
 state.gone = state.gone || {};
 state.pages = state.pages || [];
 state.received = state.received || {};
+state.routed = state.routed || {};
+noteRoutes(state.routed, state.drivers);
 // Pallets scanned before this was added count as received when they were scanned.
 for (const p of state.pallets) { const k = norm(p.pro || p.code); if (k && !String(p.code).endsWith('✓') && !(k in state.received)) state.received[k] = p.at; }
 for (const r of state.pool) if (!r.at) r.at = state.startedAt || Date.now();
@@ -80,6 +82,7 @@ function stamp() {
 remember();
 function save() {
   stamp();
+  noteRoutes(state.routed, state.drivers); // every sheet on a stack: remembered for 7 days
   try { localStorage.setItem(KEY, JSON.stringify(state)); } catch { toast('Could not save on this phone'); }
   if (share.code) { clearTimeout(pushTimer); pushTimer = setTimeout(syncNow, 300); }
 }
@@ -97,6 +100,8 @@ const colorOf = (d) => COLORS[d.colorIndex % COLORS.length];
 const sameName = (a, b) => a.toLowerCase() === b.toLowerCase();
 const runsOf = (name) => state.drivers.filter((d) => sameName(d.name, name)).sort((a, b) => (a.run || 1) - (b.run || 1));
 const multiRun = (d) => runsOf(d.name).length > 1 || (d.run || 1) > 1;
+// Lowest run number this driver doesn't have yet: a deleted Run 2 is offered again.
+const freeRun = (name) => { const have = new Set(runsOf(name).map((d) => d.run || 1)); let n = 1; while (have.has(n)) n += 1; return n; };
 const label = (d) => (multiRun(d) ? `${d.name} · Run ${d.run || 1}` : d.name);
 
 function nextColorIndex() {
@@ -199,14 +204,15 @@ function stackScan(code) {
     };
     return;
   }
+  const back = earlierVisit(state.routed, state.received, code, state.startedAt);
   driver.stops.push({ pro: code, at: Date.now() });
-  save(); good(); offerPhoto(code, driver.stops.length); render();
+  save(); good(); offerPhoto(code, driver.stops.length, back); render();
 }
 
 // ---------- address photos ----------
 let photoFor = null; // pro# the next photo belongs to
-function offerPhoto(pro, stopNo) {
-  $('stack-msg').innerHTML = `<button class="big photo" id="snap">📷 Photo of address · stop ${stopNo}</button>`;
+function offerPhoto(pro, stopNo, back = null) {
+  $('stack-msg').innerHTML = (back ? `<div class="r-held">${esc(backText(back))}</div>` : '') + `<button class="big photo" id="snap">📷 Photo of address · stop ${stopNo}</button>`;
   $('snap').onclick = () => takePhoto(pro);
 }
 function takePhoto(pro) {
@@ -608,7 +614,7 @@ async function saveEdit() {
 }
 
 // Same test as isLocal in src/pallet-read.js: anything else is out of the area (interline).
-const isLocalAddr = (a) => /\bNV\b|NEVADA|LAS VEGAS|HENDERSON|BOULDER CITY|\b89\d{3}\b/.test(`${a?.street || ''} ${a?.city || ''}`.toUpperCase());
+const isLocalAddr = (a) => /\bNV\b|NEVADA|LAS\s*VEG|VEGAS|\bN\.?\s?L\.?\s?V\b|\bL\.?\s?V\b|HENDERS|BOULDER\s*C|SUMMERLIN|SPRING VALLEY|\b89\d{3}\b/.test(`${a?.street || ''} ${a?.city || ''}`.toUpperCase());
 function addrHtml(s, big = false) {
   const a = s.addr;
   if (!a) return '';
@@ -689,6 +695,14 @@ $('stack-undo').onclick = () => {
   const d = driverById(scanningId);
   if (d && d.stops.length) { const s = d.stops.pop(); if (s.photo) deletePhoto(norm(s.pro)).catch(() => {}); save(); toast(`Removed ${s.pro}`); showStackMsg(); render(); }
 };
+// Finished this run: go straight to the same driver's next run (Run 1 -> Run 2).
+$('stack-next').onclick = () => {
+  const d = driverById(scanningId);
+  if (!d) return;
+  pendingMove = null; showStackMsg();
+  startDriver(d.name, (d.run || 1) + 1);
+  toast(`${d.name} · Run ${(d.run || 1) + 1}: scan the TOP sheet`);
+};
 $('stack-done').onclick = () => { scanningId = null; pendingMove = null; stopCamera(); render(); };
 let deleteArmed = 0;
 // Wrong run label (scanned Run 2's stack as Run 1): relabel it. If that run
@@ -697,7 +711,9 @@ function renderRunFix(d) {
   const el = $('stack-runfix');
   const cur = d.run || 1;
   const runs = runsOf(d.name).map((x) => x.run || 1);
-  const choices = [...new Set([...runs, Math.max(...runs) + 1])].filter((n) => n !== cur).sort((a, b) => a - b);
+  // Every number up to one past the highest, so a gap (deleted run) can be picked too.
+  const top = Math.max(...runs) + 1;
+  const choices = Array.from({ length: top }, (_, i) => i + 1).filter((n) => n !== cur);
   el.innerHTML = `<span class="muted">Wrong run? Make this</span> ${choices.map((n) => `<button class="small ghost" data-relabel="${n}">Run ${n}${runs.includes(n) ? ' (swap)' : ''}</button>`).join(' ')}`;
   el.querySelectorAll('[data-relabel]').forEach((b) => { b.onclick = () => relabelRun(d.id, Number(b.dataset.relabel)); });
 }
@@ -727,7 +743,8 @@ $('new-day').onclick = () => {
   const gone = Object.fromEntries(Object.entries(state.gone || {}).filter(([, t]) => now - t < 2 * 86400000));
   for (const d of state.drivers) gone[`d:${d.id}`] = now;
   for (const p of state.pallets) gone[`p:${palletKey(p)}`] = now;
-  state = blank(carryPool(), mergeReceived(state.received, {}, now - KEEP_DAYS * 86400000)); state.gone = gone; remember(); save(); lastResult = null; clearPhotos().catch(() => {}); render(); toast('New day started');
+  noteRoutes(state.routed, state.drivers);
+  state = blank(carryPool(), mergeReceived(state.received, {}, now - KEEP_DAYS * 86400000), mergeRouted(state.routed, {}, now - KEEP_DAYS * 86400000)); state.gone = gone; remember(); save(); lastResult = null; clearPhotos().catch(() => {}); render(); toast('New day started');
 };
 
 // ---------- sharing: two phones, one day ----------
@@ -888,7 +905,7 @@ function showRemotePallet(p) {
   const hit = findStop(state.drivers, code);
   const rk = norm(hit ? hit.driver.stops[hit.index].pro : code);
   const firstAt = state.received[rk];
-  const heldSince = firstAt && firstAt < state.startedAt ? firstAt : null;
+  const heldSince = earlierVisit(state.routed, state.received, rk, state.startedAt);
   if (hit) {
     const pro = hit.driver.stops[hit.index].pro;
     const count = state.pallets.filter((x) => { const h = findStop(state.drivers, String(x.code)); return h && norm(h.driver.stops[h.index].pro) === norm(pro); }).length;
@@ -910,8 +927,8 @@ function palletScan(code) {
   // Remember when this pro# first came off a truck. If that was before today, it was held over.
   const rk = norm(entry.pro || code);
   const firstAt = state.received[rk];
+  const heldSince = earlierVisit(state.routed, state.received, rk, state.startedAt);
   if (!firstAt) state.received[rk] = entry.at;
-  const heldSince = firstAt && firstAt < state.startedAt ? firstAt : null;
   save();
   if (hit) {
     const key = norm(entry.pro);
@@ -1088,7 +1105,7 @@ function renderStacks(st) {
       const pal = state.pallets.length && d.stops.length ? ` · ${have}/${d.stops.length} ✓` : '';
       return `<button class="run" data-name="${esc(name)}" data-run="${d.run || 1}"><b>Run ${d.run || 1}</b><span>${readingStacks.has(d.id) ? '⏳ reading photo' : `${d.stops.length} stop${d.stops.length === 1 ? '' : 's'}${pal}`}</span></button>`;
     }).join('');
-    const next = Math.max(...runs.map((d) => d.run || 1)) + 1;
+    const next = freeRun(name);
     return `<div class="driver"><span class="stripe" style="background:${c}"></span>
       <div class="info"><span class="name">${esc(name)}</span> <span class="meta">${cname}</span>
       <div class="runs">${chips}<button class="run add" data-name="${esc(name)}" data-run="${next}">+ Run ${next}</button></div></div></div>`;
@@ -1107,6 +1124,7 @@ function renderStackScan() {
     ? 'Keep going down the stack. Next sheet is stop ' + (d.stops.length + 1) + '.'
     : 'Scan the TOP sheet first. That is stop 1.';
   $('stack-delete').textContent = 'Delete this stack';
+  $('stack-next').textContent = `Next: ${d.name} Run ${(d.run || 1) + 1} →`;
   renderRunFix(d);
   const reading = readingStacks.has(d.id);
   $('stack-photo').disabled = reading;
@@ -1120,7 +1138,7 @@ function renderStackScan() {
       ? `<div class="num-ask">${marked ? `Undo the mark on stop ${i + 1}? Are you sure?` : `Mark stop ${i + 1} as here? Are you sure?`}
         <span class="num-ask-btns"><button class="yes" data-yes="${i}">${marked ? '↩ Yes, undo' : '✓ Yes'}</button><button class="no" data-no>Cancel</button></span></div>`
       : '';
-    return `<li${confirm ? ' class="asking"' : ''}><button class="num${got ? ' got' : ''}" data-num="${i}" aria-label="Stop ${i + 1}: ${got ? (marked ? 'marked off by hand' : 'pallet scanned') : 'no pallet yet, tap to mark'}">${got ? '✓' : ''}${i + 1}</button><span class="pro"><button class="pro-edit" data-edit="${i}" aria-label="Edit pro number">${esc(s.pro)} <span class="pencil">✎</span></button>${addrHtml(s)}</span>${
+    return `<li${confirm ? ' class="asking"' : ''}><button class="num${got ? ' got' : ''}" data-num="${i}" aria-label="Stop ${i + 1}: ${got ? (marked ? 'marked off by hand' : 'pallet scanned') : 'no pallet yet, tap to mark'}">${got ? '✓' : ''}${i + 1}</button><span class="pro"><button class="pro-edit" data-edit="${i}" aria-label="Edit pro number">${esc(s.pro)} <span class="pencil">✎</span></button>${backTag(s.pro)}${addrHtml(s)}</span>${
     s.photo ? `<img class="thumb" data-photo="${esc(s.pro)}" data-view="${esc(s.pro)}" alt="Address photo">`
       : `<button class="snap-sm" data-snap="${esc(s.pro)}" aria-label="Take address photo">📷</button>`
   }<button class="x" data-i="${i}" aria-label="Remove">✕</button>${confirm}</li>`;
@@ -1216,11 +1234,16 @@ function wireStrip(el, d) {
     };
   });
 }
-/** "Received Mon 11/30" for a pallet that first came off a truck on an earlier day. */
+const dayOf = (t) => new Date(t).toLocaleDateString([], { weekday: 'short', month: 'numeric', day: 'numeric' });
+/** "Was on Rudy's route Tue 12/1" / "received Mon 11/30" for a pro# seen on an earlier day. */
+const backText = (v) => (v.name ? `📦 HELD OVER · was on ${v.name}'s route ${dayOf(v.at)}` : `📦 HELD OVER · received ${dayOf(v.at)}`);
 function heldHtml(r) {
-  if (!r.heldSince) return '';
-  const day = new Date(r.heldSince).toLocaleDateString([], { weekday: 'short', month: 'numeric', day: 'numeric' });
-  return `<div class="r-held">📦 HELD OVER · received ${esc(day)}</div>`;
+  return r.heldSince ? `<div class="r-held">${esc(backText(r.heldSince))}</div>` : '';
+}
+/** Small tag on a stop in the stack list when its sheet was on an earlier day's route. */
+function backTag(pro) {
+  const v = earlierVisit(state.routed, state.received, pro, state.startedAt);
+  return v ? `<div class="addr held-tag">📦 Held over · ${esc(v.name ? `${v.name} ${dayOf(v.at)}` : `received ${dayOf(v.at)}`)}</div>` : '';
 }
 // Where this pallet goes, right under the stop number: the stop's address, else the
 // manifest row for exactly this pro#, else a nudge to take the manifest photo.

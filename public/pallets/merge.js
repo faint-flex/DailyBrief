@@ -10,6 +10,9 @@
 // - gone remembers deleted stacks and cleared pallets, so they stay deleted.
 // - received maps pro# -> when its pallet was first scanned. It carries over between
 //   days like the pool, so a pallet held over to tomorrow says when it came in.
+// - routed maps pro# -> { at, name }: the first time a sheet with that pro# went on a
+//   driver's stack. It carries over like received, so a sheet that comes back on
+//   tomorrow's route is flagged "was on Rudy's route Tue 12/1".
 import { norm } from './match.js';
 
 const DAY = 86400000;
@@ -28,6 +31,48 @@ export function mergeReceived(a = {}, b = {}, cutoff = 0) {
     }
   }
   return Object.fromEntries(Object.keys(out).sort().map((k) => [k, out[k]]));
+}
+
+/** pro# -> { at, name } of its first route, earliest wins, older than `cutoff` dropped. */
+export function mergeRouted(a = {}, b = {}, cutoff = 0) {
+  const out = {};
+  for (const src of [a, b]) {
+    for (const [k, v] of Object.entries(src || {})) {
+      if (!v || typeof v.at !== 'number' || v.at < cutoff) continue;
+      const have = out[k];
+      if (!have || v.at < have.at || (v.at === have.at && String(v.name) < String(have.name))) out[k] = { at: v.at, name: String(v.name || '') };
+    }
+  }
+  return Object.fromEntries(Object.keys(out).sort().map((k) => [k, out[k]]));
+}
+
+/** Adds every stop on today's stacks to `routed` (first time only). Returns true if anything was added. */
+export function noteRoutes(routed, drivers, now = Date.now()) {
+  let added = false;
+  for (const d of drivers || []) {
+    for (const s of d.stops || []) {
+      const k = norm(s.pro);
+      if (!k || k in routed) continue;
+      routed[k] = { at: s.at || now, name: d.name || '' };
+      added = true;
+    }
+  }
+  return added;
+}
+
+/**
+ * Was this pro# here on an earlier day? Earlier = before today's New day, or more
+ * than 12 hours ago (in case New day wasn't tapped). Returns { at, name } (name is ''
+ * when only the pallet was scanned, not its sheet) or null.
+ */
+export function earlierVisit(routed = {}, received = {}, pro, startedAt = 0, now = Date.now()) {
+  const k = norm(pro);
+  if (!k) return null;
+  const before = (t) => typeof t === 'number' && (t < startedAt || now - t > SAME_SHIFT);
+  const r = routed[k];
+  if (r && before(r.at)) return { at: r.at, name: r.name || '' };
+  if (before(received[k])) return { at: received[k], name: '' };
+  return null;
 }
 
 function mergePool(a = [], b = []) {
@@ -56,6 +101,7 @@ export function shareable(s) {
     pages: s.pages || [],
     gone: s.gone || {},
     received: s.received || {},
+    routed: s.routed || {},
   };
 }
 
@@ -65,9 +111,10 @@ export function mergeDocs(a, b) {
   const cutoff = startedAt - POOL_DAYS * DAY;
   const pool = mergePool(a.pool, b.pool).filter((r) => !r.at || r.at >= cutoff);
   const received = mergeReceived(a.received, b.received, cutoff);
+  const routed = mergeRouted(a.routed, b.routed, cutoff);
   if (Math.abs(a.startedAt - b.startedAt) > SAME_SHIFT) {
     const newer = b.startedAt > a.startedAt ? b : a;
-    return { ...mergeDocs(newer, newer), pool, received };
+    return { ...mergeDocs(newer, newer), pool, received, routed };
   }
   const gone = { ...a.gone };
   for (const [k, v] of Object.entries(b.gone)) gone[k] = Math.max(gone[k] || 0, v);
@@ -89,7 +136,7 @@ export function mergeDocs(a, b) {
   for (const p of [...a.pages, ...b.pages]) if (!pages.has(p.id) || (p.at || 0) > (pages.get(p.id).at || 0)) pages.set(p.id, p);
   const keptPages = [...pages.values()].sort((x, y) => (x.at || 0) - (y.at || 0) || String(x.id).localeCompare(String(y.id)));
 
-  return { startedAt, drivers: keptDrivers, pallets: keptPallets, pool, pages: keptPages, gone, received };
+  return { startedAt, drivers: keptDrivers, pallets: keptPallets, pool, pages: keptPages, gone, received, routed };
 }
 
 /** One fixed form, so two copies with the same content compare equal. */
