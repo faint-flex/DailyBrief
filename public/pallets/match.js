@@ -173,6 +173,24 @@ export function addressBook(drivers, pool) {
 
 const words = (s) => String(s || '').toUpperCase().replace(/[^0-9A-Z]+/g, ' ').trim();
 
+/** Key for an address as the manifest printed it: name + street, case and punctuation ignored. '' when both are blank. */
+export function addrKey(a) {
+  const n = words(a?.name); const st = words(a?.street);
+  return n || st ? `${n}|${st}` : '';
+}
+
+/**
+ * Applies a saved hand fix to a manifest row: when the row's printed name + street
+ * was fixed before, the fixed address is used. The row keeps `orig` (the printed key)
+ * so fixing it again replaces the same fix.
+ */
+export function fixRow(row, fixes = {}) {
+  const k = row?.orig || addrKey(row);
+  const f = k && fixes[k];
+  if (!f) return row;
+  return { ...row, name: f.name, street: f.street, city: f.city, orig: k };
+}
+
 /**
  * Stops tab search: a pro# (digits only) or words from the name, street or city
  * ("mgm", "eastern 6625"). Every word must appear in the name, street or city;

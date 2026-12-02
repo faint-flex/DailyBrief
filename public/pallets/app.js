@@ -2,7 +2,7 @@
 // pallet stickers to see which driver and stop they belong to.
 // Everything is kept on this phone (localStorage). Works with a Bluetooth
 // scanner (it types like a keyboard and presses Enter) or the phone camera.
-import { norm, findStop, findExact, loadInfo, pairSheets, nearlySame, poolMatch, sameRow, offRunAddress, lookupAddress, addressBook, searchStops } from './match.js';
+import { norm, findStop, findExact, loadInfo, pairSheets, nearlySame, poolMatch, sameRow, offRunAddress, lookupAddress, addressBook, searchStops, addrKey, fixRow } from './match.js';
 import { mergeDocs, mergeReceived, mergeRouted, noteRoutes, earlierVisit, canon, palletKey } from './merge.js';
 import { putPhoto, photoUrl, photoBlob, deletePhoto, clearPhotos, shrink } from './photos.js';
 
@@ -23,8 +23,8 @@ const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&
 const timeOf = (t) => new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 
 // ---------- state ----------
-function blank(pool = [], received = {}, routed = {}) {
-  return { pool, received, routed, pages: [], gone: {}, startedAt: Date.now(), drivers: [], pallets: [], recentNames: load()?.recentNames || [] };
+function blank(pool = [], received = {}, routed = {}, fixes = {}) {
+  return { pool, received, routed, fixes, pages: [], gone: {}, startedAt: Date.now(), drivers: [], pallets: [], recentNames: load()?.recentNames || [] };
 }
 const KEEP_DAYS = 7;
 // Addresses carry over between days by pro#: freight from yesterday's manifest can
@@ -52,6 +52,7 @@ state.gone = state.gone || {};
 state.pages = state.pages || [];
 state.received = state.received || {};
 state.routed = state.routed || {};
+state.fixes = state.fixes || {}; // hand-fixed addresses, kept between days (see saveEdit)
 noteRoutes(state.routed, state.drivers);
 // Pallets scanned before this was added count as received when they were scanned.
 for (const p of state.pallets) { const k = norm(p.pro || p.code); if (k && !String(p.code).endsWith('✓') && !(k in state.received)) state.received[k] = p.at; }
@@ -354,7 +355,8 @@ async function readManifest(id, blob) {
     if (!out.rows.length) { save(); good(); toast(`Manifest ${out.manifest} page ${out.page || '?'}: TOTAL page, last page confirmed.${out.unsure ? ' If this page has stops on it, retake it.' : ''}`); return; }
     let added = 0;
     for (const r of out.rows) {
-      const row = { pro: r.pro, alt: r.alt || '', name: r.name, street: r.street, city: r.city, ...(r.shipper ? { shipper: r.shipper } : {}), at: Date.now() };
+      // An address fixed by hand before replaces what the manifest printed.
+      const row = fixRow({ pro: r.pro, alt: r.alt || '', name: r.name, street: r.street, city: r.city, ...(r.shipper ? { shipper: r.shipper } : {}), at: Date.now() }, state.fixes);
       const i = state.pool.findIndex((p) => norm(p.pro) === norm(r.pro));
       if (i === -1) { state.pool.push(row); added += 1; } else state.pool[i] = row; // today's manifest wins
     }
@@ -455,7 +457,7 @@ function applyPool() {
       if (!row) continue;
       const near = sameRow(row, stop.pro) ? undefined : row.pro;
       if (from === 'manifest' && stop.addr.name === row.name && stop.addr.street === row.street && stop.addr.near === near) continue;
-      stop.addr = { name: row.name, street: row.street, city: row.city, from: 'manifest', near };
+      stop.addr = { name: row.name, street: row.street, city: row.city, from: 'manifest', near, ...(row.orig ? { orig: row.orig } : {}) };
       changed = true;
     }
   }
@@ -599,8 +601,19 @@ async function saveEdit() {
   // A typed address wins over the manifest and photos (applyPool leaves it alone).
   const typed = { name: $('addr-name').value.trim(), street: $('addr-street').value.trim(), city: $('addr-city').value.trim() };
   const before = stop.addr || {};
+  let remembered = false;
   if ((typed.name || typed.street) && (typed.name !== (before.name || '') || typed.street !== (before.street || '') || typed.city !== (before.city || ''))) {
-    stop.addr = { ...typed, from: 'typed' };
+    // Remember the fix, so it isn't typed again: for this pro# (the manifest row, kept
+    // 7 days) and for the address as the manifest printed it (kept for good, both phones).
+    const orig = before.orig || (before.from !== 'typed' ? addrKey(before) : '');
+    stop.addr = { ...typed, from: 'typed', ...(orig ? { orig } : {}) };
+    const now = Date.now();
+    if (orig) { state.fixes[orig] = { ...typed, at: now }; remembered = true; }
+    for (const r of state.pool) {
+      if (norm(r.pro) === norm(pro) || (r.alt && norm(r.alt) === norm(pro)) || (orig && (r.orig || addrKey(r)) === orig)) {
+        Object.assign(r, typed, { fixedAt: now }, orig ? { orig } : {});
+      }
+    }
   }
   const old = stop.pro;
   stop.pro = pro;
@@ -611,7 +624,7 @@ async function saveEdit() {
   }
   closeEdit();
   save(); good(); render();
-  toast(`Saved ${pro}`);
+  toast(remembered ? `Saved ${pro}. This address is remembered for next time.` : `Saved ${pro}`);
 }
 
 // Same test as isLocal in src/pallet-read.js: anything else is out of the area (interline).
@@ -745,7 +758,7 @@ $('new-day').onclick = () => {
   for (const d of state.drivers) gone[`d:${d.id}`] = now;
   for (const p of state.pallets) gone[`p:${palletKey(p)}`] = now;
   noteRoutes(state.routed, state.drivers);
-  state = blank(carryPool(), mergeReceived(state.received, {}, now - KEEP_DAYS * 86400000), mergeRouted(state.routed, {}, now - KEEP_DAYS * 86400000)); state.gone = gone; remember(); save(); lastResult = null; clearPhotos().catch(() => {}); render(); toast('New day started');
+  state = blank(carryPool(), mergeReceived(state.received, {}, now - KEEP_DAYS * 86400000), mergeRouted(state.routed, {}, now - KEEP_DAYS * 86400000), state.fixes); state.gone = gone; remember(); save(); lastResult = null; clearPhotos().catch(() => {}); render(); toast('New day started');
 };
 
 // ---------- sharing: two phones, one day ----------

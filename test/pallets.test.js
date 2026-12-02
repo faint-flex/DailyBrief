@@ -192,3 +192,33 @@ test('a pro# on an earlier day\'s manifest (pool) counts as held over', async ()
   // A real route beats the manifest row.
   assert.equal(earlierVisit({ 6372502: { at: day1, name: 'Rudy' } }, {}, '6372502', day2, day2 + 1, pool).name, 'Rudy');
 });
+
+test('an address fixed by hand is used again when the manifest prints it the same way', async () => {
+  const { fixRow, addrKey } = await import('../public/pallets/match.js');
+  const printed = { pro: '6365999', name: 'SPENCER GIFTS', street: '3200 LAS VEGAS BLVD S', city: 'LAS VEGAS' };
+  const k = addrKey(printed);
+  assert.equal(k, addrKey({ name: 'Spencer Gifts.', street: '3200 las vegas blvd s' })); // case and dots ignored
+  const fixes = { [k]: { name: 'SPENCER GIFTS #1043', street: '3200 LAS VEGAS BLVD S STE 1', city: 'LAS VEGAS', at: 5 } };
+  const row = fixRow(printed, fixes);
+  assert.equal(row.name, 'SPENCER GIFTS #1043');
+  assert.equal(row.orig, k);
+  assert.equal(row.pro, '6365999');
+  assert.equal(fixRow({ ...printed, name: 'OTHER' }, fixes).name, 'OTHER'); // only the same printed address
+  assert.equal(addrKey({}), '');
+});
+
+test('hand fixes sync between phones and survive a new day', async () => {
+  const { mergeDocs, mergeFixes } = await import('../public/pallets/merge.js');
+  const f = mergeFixes({ k: { name: 'A', street: '', city: '', at: 1 } }, { k: { name: 'B', street: '', city: '', at: 2 }, j: { name: 'C', at: 3 } });
+  assert.equal(f.k.name, 'B'); // newest fix wins
+  assert.equal(f.j.name, 'C');
+  const day = Date.UTC(2026, 11, 2);
+  const yesterday = { startedAt: day - 86400000, drivers: [], pallets: [], pool: [], fixes: { k: { name: 'FIXED', street: '', city: '', at: day - 86400000 } } };
+  const today = { startedAt: day, drivers: [], pallets: [], pool: [], fixes: {} };
+  assert.equal(mergeDocs(yesterday, today).fixes.k.name, 'FIXED');
+  // A pool row fixed by hand beats the other phone's unfixed copy of the same pro#.
+  const a = { ...today, pool: [{ pro: '111111', name: 'RAW', at: day }] };
+  const b = { ...today, pool: [{ pro: '111111', name: 'FIXED', at: day, fixedAt: day + 60000 }] };
+  assert.equal(mergeDocs(a, b).pool[0].name, 'FIXED');
+  assert.equal(mergeDocs(b, a).pool[0].name, 'FIXED');
+});
