@@ -281,3 +281,12 @@ ol.stops li.asking { flex-wrap: wrap; }
 .abc-row button.space { max-width: none; flex: 4; font-size: 15px; }
 .abc-row button.done { background: var(--accent); color: #fff; }
 .caret { color: var(--accent); font-weight: 400; }
+
+/* One row per run in a driver tile, each with its own pallet bar */
+.dt-rows { display: flex; flex-direction: column; gap: 6px; width: 100%; margin-top: 8px; }
+.run-row { width: 100%; background: #2a323b; border-radius: 10px; padding: 8px 10px; min-height: 48px; text-align: left; }
+.rr-top { display: flex; justify-content: space-between; align-items: baseline; gap: 6px; }
+.rr-top b { font-size: 16px; }
+.rr-top span { font-size: 14px; color: #cfd8e3; font-variant-numeric: tabular-nums; }
+.run-row .dt-bar { margin-top: 6px; height: 8px; background: #1b2128; }
+.dtile > .run.add { margin-top: 6px; min-height: 40px; padding: 6px 10px; font-size: 15px; }
