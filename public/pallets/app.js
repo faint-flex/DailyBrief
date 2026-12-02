@@ -215,7 +215,7 @@ let photoFor = null; // pro# the next photo belongs to
 // Addresses come from the manifest photos, so a scanned sheet no longer offers its own
 // address photo. A held-over sheet still says so right away.
 function offerPhoto(pro, stopNo, back = null) {
-  $('stack-msg').innerHTML = back ? `<div class="r-held">${esc(backText(back))}</div>` : '';
+  $('stack-msg').innerHTML = back ? `<div class="r-held">${esc(backText(back))} · ✓ marked here</div>` : '';
 }
 function takePhoto(pro) {
   photoFor = pro;
@@ -449,6 +449,31 @@ function showPage(id) {
 
 // Fills stops from the manifest pool. A close-up sheet photo still wins; the
 // manifest (printed, clean) beats a stack photo.
+// A held-over pallet is already in the building, so its stop is marked as here by
+// itself (a hand mark: tap the stop box to undo it). Each pro# is marked once per
+// phone, so an undo sticks (remembered in its own key, 7 days).
+const AUTO_KEY = 'pallet-router-held-marked';
+let autoMarked = (() => { try { return JSON.parse(localStorage.getItem(AUTO_KEY) || '{}'); } catch { return {}; } })();
+function markHeldOver() {
+  const now = Date.now();
+  let changed = false;
+  for (const d of state.drivers) {
+    for (const s of d.stops) {
+      const k = norm(s.pro);
+      if (!k || autoMarked[k]) continue;
+      if (!earlierVisit(state.routed, state.received, s.pro, state.startedAt, now, state.pool)) continue;
+      autoMarked[k] = now;
+      if (state.pallets.some((p) => p.pro && norm(p.pro) === k)) continue; // already scanned or marked
+      state.pallets.push({ code: `${s.pro}${MARK}`, at: now, driverId: d.id, pro: s.pro });
+      changed = true;
+    }
+  }
+  const cutoff = now - KEEP_DAYS * 86400000;
+  for (const k of Object.keys(autoMarked)) if (autoMarked[k] < cutoff) delete autoMarked[k];
+  try { localStorage.setItem(AUTO_KEY, JSON.stringify(autoMarked)); } catch { /* ignore */ }
+  if (changed) save();
+}
+
 function applyPool() {
   if (!state.pool?.length) return;
   let changed = false;
@@ -1050,6 +1075,7 @@ function stopsStatus() {
 function render() {
   rematch();
   applyPool();
+  markHeldOver();
   document.querySelectorAll('.tabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === tab));
   $('tab-stacks').hidden = !(tab === 'stacks' && !scanningId);
   $('tab-stack-scan').hidden = !(tab === 'stacks' && scanningId);
