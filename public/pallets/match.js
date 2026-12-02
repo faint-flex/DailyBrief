@@ -180,12 +180,26 @@ export function addrKey(a) {
 }
 
 /**
+ * The same store printed a little differently another week ("3200 LAS VEGAS BLVD S"
+ * vs "3200 S LAS VEGAS BLVD"): same name and same street number. Only when exactly
+ * one saved fix fits, so two stores on one street never mix.
+ */
+function looseFix(k, fixes) {
+  const [name, street] = k.split('|');
+  const num = (street.match(/\d+/) || [''])[0];
+  if (!name || !num) return '';
+  const fits = Object.keys(fixes).filter((x) => { const [n, st] = x.split('|'); return n === name && (st.match(/\d+/) || [''])[0] === num; });
+  return fits.length === 1 ? fits[0] : '';
+}
+
+/**
  * Applies a saved hand fix to a manifest row: when the row's printed name + street
  * was fixed before, the fixed address is used. The row keeps `orig` (the printed key)
  * so fixing it again replaces the same fix.
  */
 export function fixRow(row, fixes = {}) {
-  const k = row?.orig || addrKey(row);
+  let k = row?.orig || addrKey(row);
+  if (k && !fixes[k]) k = looseFix(k, fixes) || k;
   const f = k && fixes[k];
   if (!f) return row;
   return { ...row, name: f.name, street: f.street, city: f.city, orig: k };

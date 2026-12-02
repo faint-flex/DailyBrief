@@ -204,6 +204,9 @@ test('an address fixed by hand is used again when the manifest prints it the sam
   assert.equal(row.orig, k);
   assert.equal(row.pro, '6365999');
   assert.equal(fixRow({ ...printed, name: 'OTHER' }, fixes).name, 'OTHER'); // only the same printed address
+  // Next week: new pro#, street printed a bit differently, same store number on the street.
+  assert.equal(fixRow({ pro: '6400001', name: 'SPENCER GIFTS', street: '3200 S LAS VEGAS BLVD', city: 'LV' }, fixes).name, 'SPENCER GIFTS #1043');
+  assert.equal(fixRow({ pro: '6400002', name: 'SPENCER GIFTS', street: '4300 MEADOWS LN', city: 'LV' }, fixes).name, 'SPENCER GIFTS'); // another store
   assert.equal(addrKey({}), '');
 });
 
