@@ -247,3 +247,15 @@ test('TOTAL figures with only unusable (see-through) rows is the last page, flag
   assert.deepEqual(out.rows, []);
   assert.deepEqual([out.manifest, out.page, out.last, out.pieces, out.weight, out.rowPieces, out.unsure], ['477909', '3', true, '35', '33955', 0, true]);
 });
+
+test('rows a fallback model reads off a page the first model saw empty are not kept (see-through)', async () => {
+  // Live 12-3 on manifest 477909 page 3: Llama header + no rows; Mistral then listed see-through rows.
+  let n = 0;
+  const env = { AI: { run: async () => (n++ === 0
+    ? { response: '{"manifest":"477909","page":"3","origin":"PHOENIX","total":false,"rows":[]}' }
+    : { response: JSON.stringify({ manifest: '477909', page: '3', total: true, pieces: '35', weight: '33955',
+      rows: [{ pro: '947114703', name: 'CARIBBEAN PALACE', street: '3575 LAS VEGAS BLVD', city: 'LAS VEGAS', pieces: '11' }] }) }) } };
+  const out = await (await worker.fetch(post({ image: IMG, mode: 'manifest' }), env)).json();
+  assert.deepEqual(out.rows, []);
+  assert.deepEqual([out.last, out.pieces, out.rowPieces, out.unsure], [true, '35', 0, true]);
+});
