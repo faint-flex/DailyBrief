@@ -216,3 +216,34 @@ test('manifest 477611: interline MGM row gets its DDP pro back from the row belo
   assert.equal(stg.alt, '');
   assert.match(stg.city, /SAINT GEORGE/);
 });
+
+// Manifest 477909 page 3 (12-3): the last page, header + TOTAL 35 pcs / 33955 lb + signature lines,
+// with the next sheet's rows showing through the paper. It came back "not read".
+test('broken JSON from see-through print still gives the header and every row that parses', async () => {
+  const { parseManifestHeader, parseManifest } = await import('../src/pallet-read.js');
+  const text = '{"manifest": "477909", "page": "3", "origin": "PHOENIX", "total": true, "pieces": "35", "weight": "33955", "rows": ['
+    + '{"pro": "5252550", "name": "VIP TRANSPORT", "street": "6425 S JONES BLVD", "city": "LAS VEGAS"},'
+    + '{"pro": "54711", "name": "SEP MANUF"ACTURING", "street": "", "city": "LAS VEGAS"},'
+    + '{"pro": "5252551", "name": "HASA", "street": "1 A ST", "city": "HENDERSON NV"}, ]}';
+  const h = parseManifestHeader(text);
+  assert.deepEqual([h.manifest, h.page, h.origin, h.last, h.pieces, h.weight], ['477909', '3', 'PHOENIX', true, '35', '33955']);
+  assert.deepEqual(parseManifest(text).map((r) => r.pro), ['5252550', '5252551']);
+  // A cut-off answer keeps the header too.
+  assert.equal(parseManifestHeader('{"manifest": "477909", "page": "3", "total": true, "pieces": "35", "rows": [{"pro": "54').last, true);
+});
+
+test('a trailing comma no longer loses the page', async () => {
+  const { parseManifest } = await import('../src/pallet-read.js');
+  const rows = parseManifest('{"rows": [{"pro": "5252550", "name": "VIP TRANSPORT", "street": "1 A ST", "city": "LAS VEGAS",},]}');
+  assert.equal(rows[0].pro, '5252550');
+});
+
+test('TOTAL figures with only unusable (see-through) rows is the last page, flagged to check', async () => {
+  const env = { AI: { run: async () => ({ response: JSON.stringify({ manifest: '477909', page: '3', origin: 'PHOENIX', total: false, pieces: '35', weight: '33955',
+    rows: [{ pro: '5471', name: '', street: '', city: '', pieces: '11' }, { pro: '', name: 'SEP MANUFACTURING', street: '', city: 'LAS VEGAS', pieces: '3' }] }) }) } };
+  const res = await worker.fetch(post({ image: IMG, mode: 'manifest' }), env);
+  assert.equal(res.status, 200);
+  const out = await res.json();
+  assert.deepEqual(out.rows, []);
+  assert.deepEqual([out.manifest, out.page, out.last, out.pieces, out.weight, out.rowPieces, out.unsure], ['477909', '3', true, '35', '33955', 0, true]);
+});
