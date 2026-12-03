@@ -225,3 +225,20 @@ test('hand fixes sync between phones and survive a new day', async () => {
   assert.equal(mergeDocs(a, b).pool[0].name, 'FIXED');
   assert.equal(mergeDocs(b, a).pool[0].name, 'FIXED');
 });
+
+test('a held-over sheet is marked again on a new shift, but an undo sticks within the shift', async () => {
+  const { markedThisShift } = await import('../public/pallets/merge.js');
+  const h = 3600000;
+  const yesterday = Date.UTC(2026, 11, 2, 9);
+  const today = yesterday + 24 * h;
+  // 12-3: marked the afternoon of 12-2 (sheet still on yesterday's stack), then held over to 12-3.
+  const seen = { 931038133: { at: yesterday + 13 * h, shift: yesterday } };
+  assert.equal(markedThisShift(seen, '931038133', today, today + h), false);
+  assert.equal(markedThisShift(seen, '931038133', yesterday, yesterday + 14 * h), true);
+  // New day not tapped: a mark from 12+ hours ago doesn't block today's.
+  assert.equal(markedThisShift(seen, '931038133', yesterday, today + h), false);
+  // The other phone started the day 20 minutes later: same shift.
+  assert.equal(markedThisShift({ 1: { at: today, shift: today } }, '1', today + 20 * 60000, today + h), true);
+  // Entries from before this change (a plain time) don't block a mark.
+  assert.equal(markedThisShift({ 1: yesterday }, '1', today, today + h), false);
+});
