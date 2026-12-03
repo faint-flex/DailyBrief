@@ -273,6 +273,7 @@ export async function handlePalletRead(request, env) {
 
   const tried = [];
   let totalOnly = null; // a TOTAL page whose rows were made up or unreadable: the header is still good
+  let emptyPage = false; // an earlier model read the header and saw no rows: later models' rows aren't trusted
   for (const model of MODELS) {
     try {
       const out = await env.AI.run(model, {
@@ -292,7 +293,14 @@ export async function handlePalletRead(request, env) {
         const rows = parseManifest(text);
         if (looksInvented(rows, head.manifest)) {
           tried.push(`${model}: made-up rows`);
-          if (head.last && head.manifest && !totalOnly) totalOnly = { rows: [], ...head, listed: 0, unsure: true, model };
+          if (head.last && head.manifest && !totalOnly) totalOnly = { rows: [], ...head, listed: 0, rowPieces: 0, unsure: true, model };
+          continue;
+        }
+        // 12-3, manifest 477909 page 3 (TOTAL only, next sheet showing through): Llama read the
+        // header and no rows, then Mistral read rows off the see-through print. Those are not kept.
+        if (rows && emptyPage) {
+          tried.push(`${model}: ${rows.length} rows on a page an earlier model saw empty, not kept`);
+          if (head.last && head.manifest && !totalOnly) totalOnly = { rows: [], ...head, listed: 0, rowPieces: 0, unsure: true, model };
           continue;
         }
         if (rows) return json({ rows, ...head, model });
@@ -301,7 +309,8 @@ export async function handlePalletRead(request, env) {
         // Rows the model listed but none usable (see-through print from the next sheet), with the
         // TOTAL pieces and weight read: the last page, flagged to check, if no other model does better.
         if (head.manifest && head.pieces && head.weight && !totalOnly) totalOnly = { rows: [], ...head, last: true, listed: 0, rowPieces: 0, unsure: true, model };
-        tried.push(`${model}: manifest ${head.manifest || '?'} page ${head.page || '?'} total ${head.last} listed ${head.listed}, none usable`);
+        if (head.manifest && !head.listed) emptyPage = true;
+        tried.push(`${model}: manifest ${head.manifest || '?'} page ${head.page || '?'} total ${head.last} pieces ${head.pieces || '-'} listed ${head.listed}, none usable`);
         continue;
       } else if (stack) {
         const sheets = parseStack(text);
