@@ -9,6 +9,7 @@ const MAX_IMAGE = 2_500_000; // characters of data URI (~1.8 MB photo)
 // Tried in order; the first one that answers with usable JSON wins.
 export const MODELS = [
   '@cf/meta/llama-4-scout-17b-16e-instruct',
+  '@cf/google/gemma-3-12b-it',
   '@cf/mistralai/mistral-small-3.1-24b-instruct',
 ];
 
@@ -49,60 +50,31 @@ Use "" for anything you cannot read.`;
 
 /** The header of a manifest page: manifest#, page#, origin, and whether it is the last page (TOTAL line). */
 export function parseManifestHeader(text) {
-  const o = looseJson(text) || {};
+  const m = String(text).match(/\{[\s\S]*\}/);
+  let o = {};
+  try { o = m ? JSON.parse(m[0]) : {}; } catch { o = {}; }
   const num = (v) => String(v ?? '').replace(/\D/g, '').replace(/^0+(?=\d)/, '').slice(0, 12);
   const total = o.total === true || String(o.total).toLowerCase() === 'true';
   const h = { manifest: num(o.manifest), page: num(o.page).slice(0, 3), origin: clean(o.origin).slice(0, 40), last: total, listed: Array.isArray(o.rows) ? o.rows.length : 0 };
   // Pieces on every row the model listed (before any row is dropped), to check against the TOTAL.
   if (Array.isArray(o.rows) && o.rows.every((r) => num(r?.pieces))) h.rowPieces = o.rows.reduce((n, r) => n + Number(num(r.pieces)), 0);
-  // Kept even when the model says no TOTAL: the app only uses them on a last page, and a page
-  // with TOTAL figures but no usable rows is taken as the last page (see handlePalletRead).
-  const pieces = num(o.pieces).slice(0, 6);
-  const weight = num(o.weight).slice(0, 7);
-  if (pieces) h.pieces = pieces;
-  if (weight) h.weight = weight;
+  if (total) {
+    const pieces = num(o.pieces).slice(0, 6);
+    const weight = num(o.weight).slice(0, 7);
+    if (pieces) h.pieces = pieces;
+    if (weight) h.weight = weight;
+  }
   return h;
-}
-
-/**
- * The JSON in a model's answer, even when it is broken. Smudged or see-through print can make
- * the model write a bad character inside one row (a stray quote, a trailing comma, a cut-off
- * answer), and one bad row used to lose the whole page, header and TOTAL included. Then the
- * header fields are picked out one by one and every row that still parses is kept.
- */
-export function looseJson(text) {
-  const t = String(text ?? '');
-  const m = t.match(/\{[\s\S]*\}/);
-  if (m) {
-    try { return JSON.parse(m[0]); } catch { /* repaired below */ }
-    try { return JSON.parse(m[0].replace(/,\s*([}\]])/g, '$1')); } catch { /* picked apart below */ }
-  }
-  const start = t.indexOf('{');
-  if (start === -1) return null;
-  const o = {};
-  const head = t.slice(start, t.search(/"rows"\s*:/) > -1 ? t.search(/"rows"\s*:/) : undefined);
-  for (const k of ['manifest', 'page', 'origin', 'pieces', 'weight']) {
-    const v = head.match(new RegExp(`"${k}"\\s*:\\s*"?([^",}\\n]*)`));
-    if (v) o[k] = v[1].trim();
-  }
-  const total = head.match(/"total"\s*:\s*"?(true|false)/i);
-  if (total) o.total = total[1].toLowerCase() === 'true';
-  const at = t.search(/"rows"\s*:\s*\[/);
-  if (at > -1) {
-    o.rows = [];
-    for (const r of t.slice(at).matchAll(/\{[^{}]*(\{[^{}]*\}[^{}]*)*\}/g)) {
-      try { o.rows.push(JSON.parse(r[0])); } catch { /* a row too broken to use */ }
-    }
-  }
-  return Object.keys(o).length ? o : null;
 }
 
 const CARRIER = /MOTOR T|FREIGHT|TRANSPORT(ATION)? (INC|CO)|EXPRESS INC|\bLINES\b/;
 
 /** Rows read off a line manifest, each with a usable pro#. */
 export function parseManifest(text) {
-  const o = looseJson(text);
-  if (!o) return null;
+  const m = String(text).match(/\{[\s\S]*\}/);
+  if (!m) return null;
+  let o;
+  try { o = JSON.parse(m[0]); } catch { return null; }
   const list = Array.isArray(o) ? o : o.rows;
   if (!Array.isArray(list)) return null;
   const digits = (v) => clean(v).replace(/[^0-9A-Za-z]/g, '');
@@ -272,8 +244,7 @@ export async function handlePalletRead(request, env) {
   if (typeof image !== 'string' || !/^data:image\/(jpeg|png|webp);base64,/.test(image)) return json({ error: 'Send the photo as a data URL.' }, 400);
 
   const tried = [];
-  let totalOnly = null; // a TOTAL page whose rows were made up or unreadable: the header is still good
-  let emptyPage = false; // an earlier model read the header and saw no rows: later models' rows aren't trusted
+  let totalOnly = null; // a TOTAL page whose rows were made up: the header is still good
   for (const model of MODELS) {
     try {
       const out = await env.AI.run(model, {
@@ -293,25 +264,12 @@ export async function handlePalletRead(request, env) {
         const rows = parseManifest(text);
         if (looksInvented(rows, head.manifest)) {
           tried.push(`${model}: made-up rows`);
-          if (head.last && head.manifest && !totalOnly) totalOnly = { rows: [], ...head, listed: 0, rowPieces: 0, unsure: true, model };
-          continue;
-        }
-        // 12-3, manifest 477909 page 3 (TOTAL only, next sheet showing through): Llama read the
-        // header and no rows, then Mistral read rows off the see-through print. Those are not kept.
-        if (rows && emptyPage) {
-          tried.push(`${model}: ${rows.length} rows on a page an earlier model saw empty, not kept`);
-          if (head.last && head.manifest && !totalOnly) totalOnly = { rows: [], ...head, listed: 0, rowPieces: 0, unsure: true, model };
+          if (head.last && head.manifest && !totalOnly) totalOnly = { rows: [], ...head, listed: 0, unsure: true, model };
           continue;
         }
         if (rows) return json({ rows, ...head, model });
         // The last page can be the TOTAL line alone (no rows): still a good read.
         if (head.last && head.manifest) return json({ rows: [], ...head, listed: 0, model });
-        // Rows the model listed but none usable (see-through print from the next sheet), with the
-        // TOTAL pieces and weight read: the last page, flagged to check, if no other model does better.
-        if (head.manifest && head.pieces && head.weight && !totalOnly) totalOnly = { rows: [], ...head, last: true, listed: 0, rowPieces: 0, unsure: true, model };
-        if (head.manifest && !head.listed) emptyPage = true;
-        tried.push(`${model}: manifest ${head.manifest || '?'} page ${head.page || '?'} total ${head.last} pieces ${head.pieces || '-'} listed ${head.listed}, none usable`);
-        continue;
       } else if (stack) {
         const sheets = parseStack(text);
         if (sheets) return json({ sheets, model });
