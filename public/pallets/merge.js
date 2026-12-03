@@ -19,6 +19,17 @@ const DAY = 86400000;
 const SAME_SHIFT = 12 * 3600000;
 const POOL_DAYS = 8; // the phone keeps 7 days; a day of slack
 
+/**
+ * True when this pro# was already marked as here by itself (held over) during this shift.
+ * seen: pro# -> { at, shift: the startedAt it was marked under }. A shift started within
+ * 12 hours counts as the same one (two phones can start a few minutes apart).
+ */
+export function markedThisShift(seen, pro, startedAt, now = Date.now()) {
+  const v = seen?.[pro];
+  // Marked over 12 hours ago is another shift too, for a phone where New day wasn't tapped.
+  return !!v && typeof v === 'object' && v.shift >= (startedAt || 0) - SAME_SHIFT && now - v.at < SAME_SHIFT;
+}
+
 export const palletKey = (p) => `${p.at}-${p.code}`;
 
 /** pro# -> first scan time, earliest wins, older than `cutoff` dropped. */

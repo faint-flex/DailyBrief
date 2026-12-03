@@ -3,7 +3,7 @@
 // Everything is kept on this phone (localStorage). Works with a Bluetooth
 // scanner (it types like a keyboard and presses Enter) or the phone camera.
 import { norm, findStop, findExact, loadInfo, pairSheets, nearlySame, poolMatch, sameRow, offRunAddress, lookupAddress, addressBook, searchStops, addrKey, fixRow } from './match.js';
-import { mergeDocs, mergeReceived, mergeRouted, noteRoutes, earlierVisit, canon, palletKey } from './merge.js';
+import { mergeDocs, mergeReceived, mergeRouted, noteRoutes, earlierVisit, canon, palletKey, markedThisShift } from './merge.js';
 import { putPhoto, photoUrl, photoBlob, deletePhoto, clearPhotos, shrink } from './photos.js';
 
 const KEY = 'pallet-router-v1';
@@ -451,7 +451,9 @@ function showPage(id) {
 // manifest (printed, clean) beats a stack photo.
 // A held-over pallet is already in the building, so its stop is marked as here by
 // itself (a hand mark: tap the stop box to undo it). Each pro# is marked once per
-// phone, so an undo sticks (remembered in its own key, 7 days).
+// phone per shift, so an undo sticks that shift (remembered in its own key, 7 days).
+// It used to be once per phone for good: a sheet left on yesterday's stack got marked
+// that afternoon (12 h after routing), and then not again when it was held over (12-3).
 const AUTO_KEY = 'pallet-router-held-marked';
 let autoMarked = (() => { try { return JSON.parse(localStorage.getItem(AUTO_KEY) || '{}'); } catch { return {}; } })();
 function markHeldOver() {
@@ -460,16 +462,16 @@ function markHeldOver() {
   for (const d of state.drivers) {
     for (const s of d.stops) {
       const k = norm(s.pro);
-      if (!k || autoMarked[k]) continue;
+      if (!k || markedThisShift(autoMarked, k, state.startedAt, now)) continue;
       if (!earlierVisit(state.routed, state.received, s.pro, state.startedAt, now, state.pool)) continue;
-      autoMarked[k] = now;
+      autoMarked[k] = { at: now, shift: state.startedAt || now };
       if (state.pallets.some((p) => p.pro && norm(p.pro) === k)) continue; // already scanned or marked
       state.pallets.push({ code: `${s.pro}${MARK}`, at: now, driverId: d.id, pro: s.pro });
       changed = true;
     }
   }
   const cutoff = now - KEEP_DAYS * 86400000;
-  for (const k of Object.keys(autoMarked)) if (autoMarked[k] < cutoff) delete autoMarked[k];
+  for (const k of Object.keys(autoMarked)) if (!(autoMarked[k]?.at >= cutoff)) delete autoMarked[k]; // old plain-number entries go too
   try { localStorage.setItem(AUTO_KEY, JSON.stringify(autoMarked)); } catch { /* ignore */ }
   if (changed) save();
 }
