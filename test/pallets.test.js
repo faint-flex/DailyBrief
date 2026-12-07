@@ -138,7 +138,7 @@ test('a hand mark (pro# + ✓) matches its stop like a scan', async () => {
   assert.equal(findStop(drv, '6360001✓').index, 1);
 });
 
-test('a sheet on yesterday\'s route is flagged when it comes back on today\'s route', async () => {
+test('a sheet on yesterday\'s route is NOT held over unless its sticker was scanned (12-7)', async () => {
   const { noteRoutes, mergeRouted, earlierVisit, mergeDocs } = await import('../public/pallets/merge.js');
   const H = 3600000;
   const day1 = Date.UTC(2026, 11, 1, 12); // Tue 4 AM PT
@@ -150,13 +150,13 @@ test('a sheet on yesterday\'s route is flagged when it comes back on today\'s ro
   // New day (state carried like the New day button does), day 2 shift.
   const day2 = day1 + 24 * H;
   const kept = mergeRouted(routed, {}, day2 - 7 * 24 * H);
-  const hit = earlierVisit(kept, {}, '006372502', day2, day2 + 60000);
-  assert.deepEqual(hit, { at: day1 + 2, name: 'Rudy' });
+  assert.equal(earlierVisit(kept, {}, '006372502', day2, day2 + 60000), null); // route only: not held over
+  assert.deepEqual(earlierVisit(kept, { 6372502: day1 + 9 }, '006372502', day2, day2 + 60000), { at: day1 + 9, name: '' });
   // Today's scan doesn't overwrite yesterday's.
   noteRoutes(kept, [{ name: 'Rudy', stops: [{ pro: '006372502', at: day2 + 5 }] }]);
   assert.equal(kept['6372502'].at, day1 + 2);
   // New day not tapped: still flagged because it was more than 12 hours ago.
-  assert.ok(earlierVisit(routed, {}, '6372502', day1 - H, day2 + H));
+  assert.ok(earlierVisit(routed, { 6372502: day1 + 9 }, '6372502', day1 - H, day2 + H));
   // A fresh pro is not flagged; a pallet only received yesterday says received.
   assert.equal(earlierVisit(kept, {}, '6379999', day2, day2 + 1), null);
   assert.deepEqual(earlierVisit({}, { 6379999: day1 }, '006379999', day2, day2 + 1), { at: day1, name: '' });
@@ -183,14 +183,13 @@ test('Las Vegas-area addresses are local in any spelling the readers give; St Ge
   }
 });
 
-test('a pro# on an earlier day\'s manifest (pool) counts as held over', async () => {
+test('a pro# only on an earlier day\'s manifest (pool) is NOT held over (12-7)', async () => {
   const { earlierVisit } = await import('../public/pallets/merge.js');
   const day2 = Date.UTC(2026, 11, 2, 12); const day1 = day2 - 86400000;
   const pool = [{ pro: '6372502', name: 'PAMA LN', at: day1 }, { pro: '6370009', name: 'TODAY', at: day2 + 5 }];
-  assert.deepEqual(earlierVisit({}, {}, '006372502', day2, day2 + 60000, pool), { at: day1, name: '', seen: true });
+  assert.equal(earlierVisit({}, {}, '006372502', day2, day2 + 60000, pool), null);
   assert.equal(earlierVisit({}, {}, '6370009', day2, day2 + 60000, pool), null);
-  // A real route beats the manifest row.
-  assert.equal(earlierVisit({ 6372502: { at: day1, name: 'Rudy' } }, {}, '6372502', day2, day2 + 1, pool).name, 'Rudy');
+  assert.equal(earlierVisit({ 6372502: { at: day1, name: 'Rudy' } }, {}, '6372502', day2, day2 + 1, pool), null);
 });
 
 test('an address fixed by hand is used again when the manifest prints it the same way', async () => {
