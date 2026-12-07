@@ -90,6 +90,13 @@ export function earlierVisit(routed = {}, received = {}, pro, startedAt = 0, now
   return null;
 }
 
+/** True only when this pro#'s pallet STICKER was scanned on an earlier shift. Being on
+ * an earlier route or manifest never counts: that is paperwork, not a pallet (12-7). */
+export function receivedEarlier(received = {}, pro, startedAt = 0, now = Date.now()) {
+  const t = received[norm(pro)];
+  return typeof t === 'number' && (t < startedAt || now - t > SAME_SHIFT);
+}
+
 // A row fixed by hand counts as changed when it was fixed (fixedAt), so the fix wins.
 const rowTime = (r) => Math.max(r.at || 0, r.fixedAt || 0);
 function mergePool(a = [], b = []) {
