@@ -3,7 +3,7 @@
 // Everything is kept on this phone (localStorage). Works with a Bluetooth
 // scanner (it types like a keyboard and presses Enter) or the phone camera.
 import { norm, findStop, findExact, loadInfo, pairSheets, nearlySame, poolMatch, sameRow, offRunAddress, lookupAddress, addressBook, searchStops, addrKey, fixRow } from './match.js';
-import { mergeDocs, mergeReceived, mergeRouted, noteRoutes, earlierVisit, canon, palletKey, markedThisShift } from './merge.js';
+import { mergeDocs, mergeReceived, mergeRouted, noteRoutes, earlierVisit, canon, palletKey, markedThisShift, receivedEarlier } from './merge.js';
 import { putPhoto, photoUrl, photoBlob, deletePhoto, clearPhotos, shrink } from './photos.js';
 
 const KEY = 'pallet-router-v1';
@@ -215,7 +215,8 @@ let photoFor = null; // pro# the next photo belongs to
 // Addresses come from the manifest photos, so a scanned sheet no longer offers its own
 // address photo. A held-over sheet still says so right away.
 function offerPhoto(pro, stopNo, back = null) {
-  $('stack-msg').innerHTML = back ? `<div class="r-held">${esc(backText(back))} · ✓ marked here</div>` : '';
+  const here = back && receivedEarlier(state.received, pro, state.startedAt, Date.now());
+  $('stack-msg').innerHTML = back ? `<div class="r-held">${esc(backText(back))}${here ? ' · ✋ marked here (sticker scanned that day)' : ' · pallet NOT scanned yet'}</div>` : '';
 }
 function takePhoto(pro) {
   photoFor = pro;
@@ -459,11 +460,21 @@ let autoMarked = (() => { try { return JSON.parse(localStorage.getItem(AUTO_KEY)
 function markHeldOver() {
   const now = Date.now();
   let changed = false;
+  // 12-7 cleanup: take back auto marks made from a route or manifest only (no sticker scan).
+  for (const [k, v] of Object.entries(autoMarked)) {
+    if (!v || typeof v !== 'object' || receivedEarlier(state.received, k, state.startedAt, now)) continue;
+    const before = state.pallets.length;
+    state.pallets = state.pallets.filter((p) => !(isMark(p) && p.at === v.at && norm(p.pro) === k));
+    if (state.pallets.length !== before) changed = true;
+    delete autoMarked[k];
+  }
   for (const d of state.drivers) {
     for (const s of d.stops) {
       const k = norm(s.pro);
       if (!k || markedThisShift(autoMarked, k, state.startedAt, now)) continue;
-      if (!earlierVisit(state.routed, state.received, s.pro, state.startedAt, now, state.pool)) continue;
+      // Only a pallet whose sticker was scanned on an earlier day is in the building.
+      // A sheet that was only on an earlier route or manifest is NOT marked (12-7).
+      if (!receivedEarlier(state.received, s.pro, state.startedAt, now)) continue;
       autoMarked[k] = { at: now, shift: state.startedAt || now };
       if (state.pallets.some((p) => p.pro && norm(p.pro) === k)) continue; // already scanned or marked
       state.pallets.push({ code: `${s.pro}${MARK}`, at: now, driverId: d.id, pro: s.pro });
@@ -1232,7 +1243,7 @@ function renderStackScan() {
       ? `<div class="num-ask">${marked ? `Undo the mark on stop ${i + 1}? Are you sure?` : `Mark stop ${i + 1} as here? Are you sure?`}
         <span class="num-ask-btns"><button class="yes" data-yes="${i}">${marked ? '↩ Yes, undo' : '✓ Yes'}</button><button class="no" data-no>Cancel</button></span></div>`
       : '';
-    return `<li${confirm ? ' class="asking"' : ''}><button class="num${got ? ' got' : ''}" data-num="${i}" aria-label="Stop ${i + 1}: ${got ? (marked ? 'marked off by hand' : 'pallet scanned') : 'no pallet yet, tap to mark'}">${got ? '✓' : ''}${i + 1}</button><span class="pro"><button class="pro-edit" data-edit="${i}" aria-label="Edit pro number">${esc(s.pro)} <span class="pencil">✎</span></button>${backTag(s.pro)}${addrHtml(s)}</span>${
+    return `<li${confirm ? ' class="asking"' : ''}><button class="num${got ? ' got' : ''}" data-num="${i}" aria-label="Stop ${i + 1}: ${got ? (marked ? 'marked off by hand' : 'pallet scanned') : 'no pallet yet, tap to mark'}">${got ? (marked && !realScans().has(norm(s.pro)) ? '✋' : '✓') : ''}${i + 1}</button><span class="pro"><button class="pro-edit" data-edit="${i}" aria-label="Edit pro number">${esc(s.pro)} <span class="pencil">✎</span></button>${backTag(s.pro)}${addrHtml(s)}</span>${
     s.photo ? `<img class="thumb" data-photo="${esc(s.pro)}" data-view="${esc(s.pro)}" alt="Sheet photo">` : ''
   }<button class="x" data-i="${i}" aria-label="Remove">✕</button>${confirm}</li>`;
   }).reverse().join('');
@@ -1267,18 +1278,23 @@ function renderStackScan() {
 // ✓, so it matches the stop and syncs like a scan; the ✓ tells it apart).
 const MARK = '✓';
 const isMark = (p) => String(p.code).endsWith(MARK);
+// A stop with only a hand mark shows ✋, never ✓: ✓ means a pallet sticker was scanned.
+const realScans = () => new Set(state.pallets.filter((p) => p.pro && !isMark(p)).map((p) => norm(p.pro)));
 function runStrip(d, current, scanned) {
+  const real = realScans();
   const got = d.stops.map((s) => scanned.has(norm(s.pro)));
+  const hand = d.stops.map((s, i) => got[i] && !real.has(norm(s.pro)));
   const have = got.filter(Boolean).length;
+  const handN = hand.filter(Boolean).length;
   const missing = got.map((g, i) => (g ? null : i + 1)).filter((n) => n !== null);
-  const boxes = got.map((g, i) => `<button class="rs-box${g ? ' got' : ''}${i === current ? ' cur' : ''}${i === stripPick ? ' pick' : ''}" data-pick="${i}" aria-label="Stop ${i + 1}${g ? ', pallet scanned' : ', no pallet yet'}">${g ? '✓' : ''}${i + 1}</button>`).join('');
+  const boxes = got.map((g, i) => `<button class="rs-box${g ? ' got' : ''}${i === current ? ' cur' : ''}${i === stripPick ? ' pick' : ''}" data-pick="${i}" aria-label="Stop ${i + 1}${hand[i] ? ', marked by hand, not scanned' : g ? ', pallet scanned' : ', no pallet yet'}">${hand[i] ? '✋' : g ? '✓' : ''}${i + 1}</button>`).join('');
   let panel = '';
   const s = stripPick !== null && d.stops[stripPick];
   if (s) {
     const mine = state.pallets.filter((p) => p.pro && norm(p.pro) === norm(s.pro));
     const marks = mine.filter(isMark).length;
     const scans = mine.length - marks;
-    const status = scans ? `✓ ${scans} pallet${scans > 1 ? 's' : ''} scanned` : marks ? '✓ Marked off by hand' : '○ No pallet yet';
+    const status = scans ? `✓ ${scans} pallet${scans > 1 ? 's' : ''} scanned` : marks ? '✋ Marked off by hand (sticker not scanned)' : '○ No pallet yet';
     const btn = marks
       ? `<button class="rs-act undo" data-unmark="${stripPick}">↩ Undo mark</button>`
       : scans ? '' : `<button class="rs-act" data-mark="${stripPick}">✓ Mark stop ${stripPick + 1} as here</button>`;
@@ -1288,7 +1304,7 @@ function runStrip(d, current, scanned) {
       ${s.addr?.near ? `<div class="rs-ship">⚠ Guess: manifest pro ${esc(s.addr.near)} is 1 digit off</div>` : ''}
       <div class="rs-p-status">${status}</div>${btn}<button class="rs-close" data-pick-close>Close</button></div>`;
   }
-  return `<div class="run-strip">${boxes}</div><div class="rs-text">${have} of ${d.stops.length} scanned${missing.length ? ` · missing stop ${missing.join(', ')}` : ' · all here ✓'}</div>${panel}`;
+  return `<div class="run-strip">${boxes}</div><div class="rs-text">${have - handN} of ${d.stops.length} scanned${handN ? ` · ${handN} marked by hand ✋` : ''}${missing.length ? ` · missing stop ${missing.join(', ')}` : ' · all here ✓'}</div>${panel}`;
 }
 /** The shipper for a pro#, from today's (or a recent) manifest row with that exact pro#. */
 function shipperOf(pro) {

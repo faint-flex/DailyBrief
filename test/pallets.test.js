@@ -242,3 +242,11 @@ test('a held-over sheet is marked again on a new shift, but an undo sticks withi
   // Entries from before this change (a plain time) don't block a mark.
   assert.equal(markedThisShift({ 1: yesterday }, '1', today, today + h), false);
 });
+
+test('only an earlier STICKER scan counts as here, never a route or manifest (12-7)', async () => {
+  const { receivedEarlier } = await import('../public/pallets/merge.js');
+  const h = 3600000; const today = Date.UTC(2026, 11, 7, 9); const yesterday = today - 24 * h;
+  assert.equal(receivedEarlier({ 6365941: yesterday }, '006365941', today, today + h), true);
+  assert.equal(receivedEarlier({}, '006365941', today, today + h), false); // only on a route: not here
+  assert.equal(receivedEarlier({ 6365941: today + 10 }, '6365941', today, today + h), false); // scanned this shift
+});
