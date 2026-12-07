@@ -81,12 +81,9 @@ export function earlierVisit(routed = {}, received = {}, pro, startedAt = 0, now
   const k = norm(pro);
   if (!k) return null;
   const before = (t) => typeof t === 'number' && (t < startedAt || now - t > SAME_SHIFT);
-  const r = routed[k];
-  if (r && before(r.at)) return { at: r.at, name: r.name || '' };
+  // HELD OVER only when the pallet STICKER was scanned on an earlier day (LyFe 12-7).
+  // Being on an earlier route or manifest is paperwork, not a pallet in the building.
   if (before(received[k])) return { at: received[k], name: '' };
-  // Older days' manifest pages and stack addresses (kept 7 days in the pool) also count.
-  const row = (pool || []).find((x) => before(x.at) && (norm(x.pro) === k || (x.alt && norm(x.alt) === k)));
-  if (row) return { at: row.at, name: '', seen: true };
   return null;
 }
 
