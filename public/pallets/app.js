@@ -1174,9 +1174,37 @@ function renderLookup() {
     const old = r.at && dayKey(r.at) !== dayKey(Date.now()) ? `<div class="addr muted">From ${new Date(r.at).toLocaleDateString([], { weekday: 'short', month: 'numeric', day: 'numeric' })}</div>` : '';
     const tap = r.driver ? ` data-open="${esc(r.driver.id)}:${r.index}"` : '';
     return `<div class="look ${q && r.rank === 0 ? 'best' : ''}"${tap}><div class="look-top"><span class="pro">${esc(r.pro)}${r.alt ? ` <span class="muted">· ${esc(r.alt)}</span>` : ''}</span>${route}</div>
-      ${r.name || r.street ? `<div class="look-name">${esc(r.name)}</div><div>${esc(r.street)}</div><div>${esc(r.city)}</div>` : '<div class="muted">No address yet · tap to type it</div>'}${close}${old}</div>`;
+      ${r.name || r.street ? `<div class="look-name">${esc(r.name)}</div><div>${esc(r.street)}</div><div>${esc(r.city)}</div>` : '<div class="muted">No address yet · tap to type it</div>'}${close}${old}${hereHtml(r.pro)}</div>`;
   }).join('');
   $('lookup-list').querySelectorAll('[data-open]').forEach((el) => { el.onclick = () => { const [id, i] = el.dataset.open.split(':'); openEdit(id, Number(i)); }; });
+  // "Mark here" on a found stop: for a pallet with no pro# sticker to scan. It is a
+  // hand mark (pro# + ✓, shows ✋), synced like a scan; tap Undo to take it back.
+  $('lookup-list').querySelectorAll('[data-here]').forEach((b) => {
+    b.onclick = (e) => {
+      e.stopPropagation();
+      const pro = b.dataset.here;
+      const hit = findStop(state.drivers, pro);
+      state.pallets.push({ code: `${pro}${MARK}`, at: Date.now(), driverId: hit?.driver.id || null, pro: hit ? hit.driver.stops[hit.index].pro : null });
+      save(); toast(`✋ ${pro} marked here`); render();
+    };
+  });
+  $('lookup-list').querySelectorAll('[data-unhere]').forEach((b) => {
+    b.onclick = (e) => {
+      e.stopPropagation();
+      const k = norm(b.dataset.unhere);
+      state.pallets = state.pallets.filter((p) => !(isMark(p) && norm(p.code) === k));
+      save(); toast('Mark removed'); render();
+    };
+  });
+}
+/** Here-status line on a Stops search card: scanned, marked by hand (with Undo), or a big Mark here button. */
+function hereHtml(pro) {
+  const k = norm(pro);
+  const mine = state.pallets.filter((p) => norm(p.code) === k || (p.pro && norm(p.pro) === k));
+  const marks = mine.filter(isMark).length;
+  if (mine.length > marks) return `<div class="look-here ok">✓ Pallet scanned${mine.length - marks > 1 ? ` (${mine.length - marks})` : ''}</div>`;
+  if (marks) return `<div class="look-here ok">✋ Marked here by hand <button class="look-undo" data-unhere="${esc(pro)}">↩ Undo</button></div>`;
+  return `<button class="look-mark" data-here="${esc(pro)}">✋ Mark here</button>`;
 }
 
 function renderStacks(st) {
