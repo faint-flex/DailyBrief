@@ -79,6 +79,7 @@ ol.stops li, ol.recent li {
 .msg { border-radius: 12px; padding: 12px 14px; margin: 8px 0; font-size: 17px; }
 .msg.warn { background: #3d3000; border: 1px solid var(--warn); }
 .msg.bad { background: #3b0d0d; border: 1px solid var(--bad); }
+.msg.good { background: #0d3320; border: 1px solid var(--good); }
 .msg .row { margin-top: 10px; }
 
 /* Pallet result */
@@ -293,3 +294,19 @@ ol.stops li.asking { flex-wrap: wrap; }
 .rr-top span { font-size: 14px; color: #cfd8e3; font-variant-numeric: tabular-nums; }
 .run-row .dt-bar { margin-top: 6px; height: 8px; background: #1b2128; }
 .dtile > .run.add { margin-top: 6px; min-height: 40px; padding: 6px 10px; font-size: 15px; }
+
+/* Stop details + move to another driver */
+.sd-head { display: flex; align-items: center; gap: 10px; margin: 0 0 10px; }
+.sd-chip { display: inline-block; padding: 4px 10px; border-radius: 999px; color: #fff; font-weight: 800; font-size: 16px; }
+.sd-pro { font-size: 26px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.sd-box { background: var(--card); border-radius: 12px; padding: 12px; font-size: 18px; line-height: 1.35; margin: 8px 0; }
+.sd-btn { display: block; width: 100%; margin-top: 10px; padding: 14px; border-radius: 12px; font: inherit; font-size: 19px; font-weight: 800; border: 1px solid var(--line); background: #26303b; color: var(--text); text-align: center; }
+.sd-btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.mv-drivers { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 8px 0; }
+.mv-drv { min-height: 64px; border-radius: 12px; border: 0; border-left: 10px solid var(--c); background: var(--card); color: var(--text); font: inherit; font-size: 19px; font-weight: 800; text-align: left; padding: 8px 12px; }
+.mv-drv small { display: block; font-size: 14px; font-weight: 600; color: var(--muted); }
+.mv-slots { list-style: none; margin: 8px 0; padding: 0; }
+.mv-slots li { margin: 0; }
+.mv-at { display: block; width: 100%; margin: 6px 0; padding: 12px; border-radius: 12px; border: 2px dashed var(--accent); background: transparent; color: var(--text); font: inherit; font-size: 18px; font-weight: 800; text-align: left; }
+.mv-stop { padding: 6px 12px; font-size: 16px; color: var(--muted); }
+.mv-stop b { color: var(--text); margin-right: 6px; }

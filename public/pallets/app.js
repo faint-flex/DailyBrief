@@ -2,7 +2,7 @@
 // pallet stickers to see which driver and stop they belong to.
 // Everything is kept on this phone (localStorage). Works with a Bluetooth
 // scanner (it types like a keyboard and presses Enter) or the phone camera.
-import { norm, findStop, findExact, loadInfo, pairSheets, nearlySame, poolMatch, sameRow, offRunAddress, lookupAddress, addressBook, searchStops, addrKey, fixRow } from './match.js';
+import { norm, findStop, findExact, loadInfo, pairSheets, nearlySame, poolMatch, sameRow, offRunAddress, lookupAddress, addressBook, searchStops, addrKey, fixRow, moveStopTo } from './match.js';
 import { mergeDocs, mergeReceived, mergeRouted, noteRoutes, earlierVisit, canon, palletKey, markedThisShift, receivedEarlier } from './merge.js';
 import { putPhoto, photoUrl, photoBlob, deletePhoto, clearPhotos, shrink } from './photos.js';
 
@@ -615,6 +615,104 @@ function moveStop(step) {
 $('edit-up').onclick = () => moveStop(-1);
 $('edit-down').onclick = () => moveStop(1);
 
+// ---------- one stop: details, and move it to another driver's route ----------
+// Tap a stop (stack view, Stops search, or a box on the pallet card) to see it. "Move
+// to another driver" picks the route, then the spot on it, from a list of that route's
+// stops, so you can see where it lands. Stop numbers are list positions, so both
+// routes renumber themselves. The stop is followed by pro#, so a sync from the other
+// phone while this is open can't point it at the wrong stop.
+let stopView = null; // { driverId, pro, step: 'info' | 'pick' | 'where', toId, moved: { fromId, fromIndex } }
+function stopAt(v) {
+  const d = v && driverById(v.driverId);
+  const index = d ? d.stops.findIndex((s) => norm(s.pro) === norm(v.pro)) : -1;
+  return index >= 0 ? { d, index, s: d.stops[index] } : null;
+}
+function openStop(driverId, index, step = 'info') {
+  const d = driverById(driverId);
+  if (!d || !d.stops[index]) return;
+  stopView = { driverId, pro: d.stops[index].pro, step };
+  numAsk = null;
+  renderStopSheet();
+}
+function closeStop() { stopView = null; $('stop-sheet').hidden = true; }
+// Other stacks first by roster order, then by name and run.
+function moveTargets(fromId) {
+  const rank = (d) => { const i = rosterIndex(d.name); return i >= 0 ? i : 99; };
+  return state.drivers.filter((d) => d.id !== fromId)
+    .sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name) || (a.run || 1) - (b.run || 1));
+}
+const chip = (d) => { const [c, cname] = colorOf(d); return `<span class="sd-chip" style="background:${c}">${esc(label(d))}</span><span class="muted">${cname}</span>`; };
+function renderStopSheet() {
+  if (!stopView) { $('stop-sheet').hidden = true; return; }
+  const at = stopAt(stopView);
+  if (!at) { closeStop(); toast('That stop is gone (changed on the other phone?)'); return; }
+  const { d, index, s } = at;
+  const card = $('stop-card');
+  const where = `Stop ${index + 1} of ${d.stops.length}`;
+  if (stopView.step === 'pick') {
+    const targets = moveTargets(d.id);
+    card.innerHTML = `<h2>Move stop ${index + 1} (pro ${esc(s.pro)}) to…</h2>
+      <p class="hint small-hint">From ${esc(label(d))}. Pick the driver and run.</p>
+      ${targets.length ? `<div class="mv-drivers">${targets.map((t) => `<button class="mv-drv" style="--c:${colorOf(t)[0]}" data-to="${esc(t.id)}">${esc(label(t))}<small>${colorOf(t)[1]} · ${t.stops.length} stop${t.stops.length === 1 ? '' : 's'}</small></button>`).join('')}</div>`
+        : '<div class="sd-box muted">No other routes yet. Start the other driver\'s stack first (Stacks tab).</div>'}
+      <button class="sd-btn" data-back="info">← Back</button>`;
+  } else if (stopView.step === 'where') {
+    const t = driverById(stopView.toId);
+    if (!t) { stopView.step = 'pick'; renderStopSheet(); return; }
+    const slot = (i) => `<li><button class="mv-at" data-at="${i}">➕ Put it here as ${esc(t.name)}'s stop ${i + 1}${i === t.stops.length ? (i ? ' (last)' : '') : ''}</button></li>`;
+    const rows = t.stops.map((x, i) => `${slot(i)}<li class="mv-stop"><b>${i + 1}</b>${esc(x.pro)}${x.addr?.name ? ` · ${esc(x.addr.name)}` : ''}</li>`).join('') + slot(t.stops.length);
+    card.innerHTML = `<h2>Where on ${esc(label(t))}'s route?</h2>
+      <p class="hint small-hint">Moving pro ${esc(s.pro)} (${esc(label(d))} stop ${index + 1}). Stops below it move down one.</p>
+      <ul class="mv-slots">${rows}</ul>
+      <button class="sd-btn" data-back="pick">← Pick another driver</button>`;
+  } else {
+    const mine = state.pallets.filter((p) => p.pro && norm(p.pro) === norm(s.pro));
+    const marks = mine.filter(isMark).length;
+    const scans = mine.length - marks;
+    const status = scans ? `✓ ${scans} pallet${scans > 1 ? 's' : ''} scanned` : marks ? '✋ Marked off by hand (sticker not scanned)' : '○ No pallet scanned yet';
+    const moved = stopView.moved && driverById(stopView.moved.fromId);
+    card.innerHTML = `<div class="sd-head">${chip(d)}</div>
+      <h2>${where}</h2>
+      ${moved ? `<div class="msg good">✓ Moved from ${esc(label(moved))} stop ${stopView.moved.fromIndex + 1}. Both routes renumbered.</div>` : ''}
+      <div class="sd-pro">pro ${esc(s.pro)}</div>${backTag(s.pro)}
+      <div class="sd-box">${s.addr?.name || s.addr?.street ? addrHtml(s, true) : '<span class="muted">No address saved</span>'}
+        ${shipperOf(s.pro) ? `<div class="rs-ship">From: ${esc(shipperOf(s.pro))}</div>` : ''}</div>
+      <div class="sd-box">${status}</div>
+      ${moved ? '<button class="sd-btn" data-undo-move>↩ Undo the move</button>' : ''}
+      <button class="sd-btn primary" data-go-pick>↔ Move to another driver</button>
+      <button class="sd-btn" data-fix>✎ Fix pro# or address</button>
+      <button class="sd-btn" data-stop-close>Close</button>`;
+  }
+  card.querySelectorAll('[data-back]').forEach((b) => { b.onclick = () => { stopView.step = b.dataset.back; renderStopSheet(); }; });
+  card.querySelectorAll('[data-to]').forEach((b) => { b.onclick = () => { stopView.step = 'where'; stopView.toId = b.dataset.to; renderStopSheet(); }; });
+  card.querySelectorAll('[data-at]').forEach((b) => { b.onclick = () => moveStopNow(stopView.toId, Number(b.dataset.at)); });
+  card.querySelector('[data-go-pick]')?.addEventListener('click', () => { stopView.step = 'pick'; stopView.moved = null; renderStopSheet(); });
+  card.querySelector('[data-fix]')?.addEventListener('click', () => { closeStop(); openEdit(d.id, index); });
+  card.querySelector('[data-stop-close]')?.addEventListener('click', closeStop);
+  card.querySelector('[data-undo-move]')?.addEventListener('click', () => {
+    const m = stopView.moved;
+    if (!driverById(m.fromId)) { toast('The old route is gone'); return; }
+    moveStopNow(m.fromId, m.fromIndex, true);
+  });
+  wireRetry(card);
+  $('stop-sheet').hidden = false;
+}
+function moveStopNow(toId, toIndex, undo = false) {
+  const at = stopAt(stopView);
+  if (!at) return;
+  const r = moveStopTo(state.drivers, at.d.id, at.index, toId, toIndex);
+  if (!r) return;
+  // The sheet was put on today's route by mistake: "held over · was on X's route"
+  // tomorrow should name the driver it really went out with.
+  const k = norm(r.stop.pro);
+  if (state.routed[k] && (state.routed[k].at || 0) >= (state.startedAt || 0)) state.routed[k].name = r.to.name;
+  stripPick = null;
+  stopView = { driverId: r.to.id, pro: r.stop.pro, step: 'info', moved: undo ? null : { fromId: at.d.id, fromIndex: at.index } };
+  save(); good(); render();
+  toast(undo ? `Moved back to ${label(r.to)} stop ${r.index + 1}` : `${r.stop.pro} is now ${label(r.to)} stop ${r.index + 1}`);
+}
+$('stop-sheet').onclick = (e) => { if (e.target === $('stop-sheet')) closeStop(); };
+
 async function saveEdit() {
   if (!editing) return;
   const pro = editValue.trim().replace(/^[^0-9A-Za-z]+|[^0-9A-Za-z]+$/g, '');
@@ -1109,6 +1207,7 @@ function render() {
 
   renderStacks(st);
   if (scanningId) renderStackScan();
+  if (stopView) renderStopSheet();
   renderPallets(st);
   renderCheck(st);
   renderLookup();
@@ -1174,9 +1273,9 @@ function renderLookup() {
     const old = r.at && dayKey(r.at) !== dayKey(Date.now()) ? `<div class="addr muted">From ${new Date(r.at).toLocaleDateString([], { weekday: 'short', month: 'numeric', day: 'numeric' })}</div>` : '';
     const tap = r.driver ? ` data-open="${esc(r.driver.id)}:${r.index}"` : '';
     return `<div class="look ${q && r.rank === 0 ? 'best' : ''}"${tap}><div class="look-top"><span class="pro">${esc(r.pro)}${r.alt ? ` <span class="muted">· ${esc(r.alt)}</span>` : ''}</span>${route}</div>
-      ${r.name || r.street ? `<div class="look-name">${esc(r.name)}</div><div>${esc(r.street)}</div><div>${esc(r.city)}</div>` : '<div class="muted">No address yet · tap to type it</div>'}${close}${old}${hereHtml(r.pro)}</div>`;
+      ${r.name || r.street ? `<div class="look-name">${esc(r.name)}</div><div>${esc(r.street)}</div><div>${esc(r.city)}</div>` : '<div class="muted">No address yet · tap to add it or move the stop</div>'}${close}${old}${hereHtml(r.pro)}</div>`;
   }).join('');
-  $('lookup-list').querySelectorAll('[data-open]').forEach((el) => { el.onclick = () => { const [id, i] = el.dataset.open.split(':'); openEdit(id, Number(i)); }; });
+  $('lookup-list').querySelectorAll('[data-open]').forEach((el) => { el.onclick = () => { const [id, i] = el.dataset.open.split(':'); openStop(id, Number(i)); }; });
   // "Mark here" on a found stop: for a pallet with no pro# sticker to scan. It is a
   // hand mark (pro# + ✓, shows ✋), synced like a scan; tap Undo to take it back.
   $('lookup-list').querySelectorAll('[data-here]').forEach((b) => {
@@ -1271,7 +1370,7 @@ function renderStackScan() {
       ? `<div class="num-ask">${marked ? `Undo the mark on stop ${i + 1}? Are you sure?` : `Mark stop ${i + 1} as here? Are you sure?`}
         <span class="num-ask-btns"><button class="yes" data-yes="${i}">${marked ? '↩ Yes, undo' : '✓ Yes'}</button><button class="no" data-no>Cancel</button></span></div>`
       : '';
-    return `<li${confirm ? ' class="asking"' : ''}><button class="num${got ? ' got' : ''}" data-num="${i}" aria-label="Stop ${i + 1}: ${got ? (marked ? 'marked off by hand' : 'pallet scanned') : 'no pallet yet, tap to mark'}">${got ? (marked && !realScans().has(norm(s.pro)) ? '✋' : '✓') : ''}${i + 1}</button><span class="pro"><button class="pro-edit" data-edit="${i}" aria-label="Edit pro number">${esc(s.pro)} <span class="pencil">✎</span></button>${backTag(s.pro)}${addrHtml(s)}</span>${
+    return `<li${confirm ? ' class="asking"' : ''}><button class="num${got ? ' got' : ''}" data-num="${i}" aria-label="Stop ${i + 1}: ${got ? (marked ? 'marked off by hand' : 'pallet scanned') : 'no pallet yet, tap to mark'}">${got ? (marked && !realScans().has(norm(s.pro)) ? '✋' : '✓') : ''}${i + 1}</button><span class="pro"><button class="pro-edit" data-edit="${i}" aria-label="Stop ${i + 1} details: move or fix">${esc(s.pro)} <span class="pencil">›</span></button>${backTag(s.pro)}${addrHtml(s)}</span>${
     s.photo ? `<img class="thumb" data-photo="${esc(s.pro)}" data-view="${esc(s.pro)}" alt="Sheet photo">` : ''
   }<button class="x" data-i="${i}" aria-label="Remove">✕</button>${confirm}</li>`;
   }).reverse().join('');
@@ -1289,7 +1388,7 @@ function renderStackScan() {
   $('stack-stops').querySelectorAll('[data-yes]').forEach((b) => {
     b.onclick = () => { numAsk = null; toggleMark(d, Number(b.dataset.yes)); };
   });
-  $('stack-stops').querySelectorAll('[data-edit]').forEach((b) => { b.onclick = () => openEdit(d.id, Number(b.dataset.edit)); });
+  $('stack-stops').querySelectorAll('[data-edit]').forEach((b) => { b.onclick = () => openStop(d.id, Number(b.dataset.edit)); });
   $('stack-stops').querySelectorAll('[data-snap]').forEach((b) => { b.onclick = () => takePhoto(b.dataset.snap); });
   $('stack-stops').querySelectorAll('[data-view]').forEach((b) => { b.onclick = () => showPhoto(b.dataset.view); });
   fillPhotos($('stack-stops'));
@@ -1330,7 +1429,7 @@ function runStrip(d, current, scanned) {
       ${s.addr?.name ? `<div><b>${esc(s.addr.name)}</b><br>${esc(s.addr.street || '')}</div>` : '<div class="muted">No address saved</div>'}
       ${shipperOf(s.pro) ? `<div class="rs-ship">From: ${esc(shipperOf(s.pro))}</div>` : ''}
       ${s.addr?.near ? `<div class="rs-ship">⚠ Guess: manifest pro ${esc(s.addr.near)} is 1 digit off</div>` : ''}
-      <div class="rs-p-status">${status}</div>${btn}<button class="rs-close" data-pick-close>Close</button></div>`;
+      <div class="rs-p-status">${status}</div>${btn}<button class="rs-act" data-move-stop="${stripPick}">↔ Move to another driver</button><button class="rs-close" data-pick-close>Close</button></div>`;
   }
   return `<div class="run-strip">${boxes}</div><div class="rs-text">${have - handN} of ${d.stops.length} scanned${handN ? ` · ${handN} marked by hand ✋` : ''}${missing.length ? ` · missing stop ${missing.join(', ')}` : ' · all here ✓'}</div>${panel}`;
 }
@@ -1356,6 +1455,7 @@ function toggleMark(d, i) {
 function wireStrip(el, d) {
   el.querySelectorAll('[data-pick]').forEach((b) => { b.onclick = () => { const i = Number(b.dataset.pick); stripPick = stripPick === i ? null : i; render(); }; });
   el.querySelectorAll('[data-pick-close]').forEach((b) => { b.onclick = () => { stripPick = null; render(); }; });
+  el.querySelectorAll('[data-move-stop]').forEach((b) => { b.onclick = () => openStop(d.id, Number(b.dataset.moveStop), 'pick'); });
   el.querySelectorAll('[data-mark]').forEach((b) => {
     b.onclick = () => {
       const s = d.stops[Number(b.dataset.mark)];
