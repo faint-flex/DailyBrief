@@ -232,3 +232,18 @@ export function searchStops(drivers, pool, query, limit = 50) {
   hits.sort((a, b) => a.rank - b.rank || (b.driver ? 1 : 0) - (a.driver ? 1 : 0) || (b.at || 0) - (a.at || 0));
   return [...byPro, ...hits].slice(0, limit);
 }
+
+/**
+ * Moves stop `fromIndex` (0-based) of stack `fromId` onto stack `toId` so it becomes
+ * stop `toIndex + 1` there. Both stacks renumber themselves (stop numbers are list
+ * positions). Works within one stack too. Returns { stop, from, to, index } or null.
+ */
+export function moveStopTo(drivers, fromId, fromIndex, toId, toIndex) {
+  const from = drivers.find((d) => d.id === fromId);
+  const to = drivers.find((d) => d.id === toId);
+  if (!from || !to || !from.stops[fromIndex]) return null;
+  const [stop] = from.stops.splice(fromIndex, 1);
+  const index = Math.max(0, Math.min(Number(toIndex) || 0, to.stops.length));
+  to.stops.splice(index, 0, stop);
+  return { stop, from, to, index };
+}
