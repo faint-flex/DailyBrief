@@ -247,3 +247,37 @@ export function moveStopTo(drivers, fromId, fromIndex, toId, toIndex) {
   to.stops.splice(index, 0, stop);
   return { stop, from, to, index };
 }
+
+/**
+ * "X of Y lines received" for the manifest section. A line is a pro# read off a
+ * manifest page (a page scanned twice counts once). It is received when a pallet
+ * for it is on today's list: a sticker scan or a hand mark ("✓" code), matched
+ * exactly, by its interline pro (from the pool row), or with a piece suffix/prefix
+ * around a 6+ character pro#, like findStop. Pages without a manifest# count
+ * toward the overall total only. Returns { lines, got, byManifest: { [num]: { lines, got } } }.
+ */
+export function manifestReceived(pages = [], pallets = [], pool = []) {
+  const scans = [...new Set(pallets.map((p) => norm(p.pro || p.code)).filter((k) => k.length >= 3))];
+  const scanSet = new Set(scans);
+  const hit = (key) => scanSet.has(key) || (key.length >= 6 && scans.some((s) => s.length > key.length && (s.startsWith(key) || s.endsWith(key))));
+  const seen = new Map(); // line key -> manifest#
+  for (const p of pages) {
+    if (p.status !== 'ok' || !Array.isArray(p.pros)) continue;
+    for (const pro of p.pros) {
+      const k = norm(pro);
+      if (k.length < 3) continue;
+      if (!seen.has(k) || (!seen.get(k) && p.manifest)) seen.set(k, p.manifest || '');
+    }
+  }
+  const out = { lines: 0, got: 0, byManifest: {} };
+  for (const [k, num] of seen) {
+    const row = pool.find((r) => norm(r.pro) === k);
+    const got = hit(k) || (!!row?.alt && hit(norm(row.alt)));
+    out.lines += 1; if (got) out.got += 1;
+    if (num) {
+      const m = out.byManifest[num] || (out.byManifest[num] = { lines: 0, got: 0 });
+      m.lines += 1; if (got) m.got += 1;
+    }
+  }
+  return out;
+}

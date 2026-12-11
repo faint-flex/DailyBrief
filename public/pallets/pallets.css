@@ -310,3 +310,8 @@ ol.stops li.asking { flex-wrap: wrap; }
 .mv-at { display: block; width: 100%; margin: 6px 0; padding: 12px; border-radius: 12px; border: 2px dashed var(--accent); background: transparent; color: var(--text); font: inherit; font-size: 18px; font-weight: 800; text-align: left; }
 .mv-stop { padding: 6px 12px; font-size: 16px; color: var(--muted); }
 .mv-stop b { color: var(--text); margin-right: 6px; }
+
+/* "X of Y lines received" (manifest section). The text says it; colour is only extra. */
+.recv-count { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 10px 14px; margin: 6px 0; font-size: 19px; }
+.recv-count.ok, .mf-recv.ok { color: var(--good); }
+.mf-recv { font-size: 15px; margin-top: 2px; }

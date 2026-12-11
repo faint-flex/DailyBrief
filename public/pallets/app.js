@@ -2,7 +2,7 @@
 // pallet stickers to see which driver and stop they belong to.
 // Everything is kept on this phone (localStorage). Works with a Bluetooth
 // scanner (it types like a keyboard and presses Enter) or the phone camera.
-import { norm, findStop, findExact, loadInfo, pairSheets, nearlySame, poolMatch, sameRow, offRunAddress, lookupAddress, addressBook, searchStops, addrKey, fixRow, moveStopTo } from './match.js';
+import { norm, findStop, findExact, loadInfo, pairSheets, nearlySame, poolMatch, sameRow, offRunAddress, lookupAddress, addressBook, searchStops, addrKey, fixRow, moveStopTo, manifestReceived } from './match.js';
 import { mergeDocs, mergeReceived, mergeRouted, noteRoutes, earlierVisit, canon, palletKey, markedThisShift, receivedEarlier } from './merge.js';
 import { putPhoto, photoUrl, photoBlob, deletePhoto, clearPhotos, shrink } from './photos.js';
 
@@ -397,6 +397,9 @@ function renderPages() {
     const label = p.status === 'reading' ? '⏳ reading' : p.status === 'failed' ? '✕ not read' : `${p.page ? `Page ${esc(p.page)}` : 'Page ?'} · ${p.last && !p.rows ? 'TOTAL only' : `${p.rows} row${p.rows === 1 ? "" : "s"}`}`;
     return `<button class="pg ${p.status}" data-page="${esc(p.id)}">${label}</button>${p.status === 'failed' ? `<button class="retry" data-reread="${esc(p.id)}">Retry</button>` : ''}`;
   };
+  // "X of Y lines received": a manifest line counts once its pallet is scanned or marked here.
+  const recv = manifestReceived(pages, state.pallets, state.pool);
+  const recvText = (r) => `${r.got} of ${r.lines} line${r.lines === 1 ? '' : 's'} received${r.lines && r.got === r.lines ? ' ✓ all' : ''}`;
   const out = [];
   for (const [num, list] of groups) {
     list.sort((a, b) => (Number(a.page) || 999) - (Number(b.page) || 999));
@@ -421,7 +424,7 @@ function renderPages() {
     if (tot) notes.push(`<span class="muted">TOTAL ${tot.pieces ? `${esc(tot.pieces)} pcs` : ''}${tot.pieces && tot.weight ? ' · ' : ''}${tot.weight ? `${esc(tot.weight)} lb` : ''}</span>`);
     if (dupes.length) notes.push(`<span class="muted">Page ${[...new Set(dupes)].join(', ')} scanned twice</span>`);
     if (!missing.length && hasLast) notes.unshift('<span class="ok">✓ All pages</span>');
-    out.push(`<div class="mf"><div class="mf-top"><b>Manifest ${esc(num)}</b>${list[0].origin ? ` <span class="muted">· ${esc(list[0].origin)}</span>` : ''}</div><div class="mf-pages">${list.map(chip).join('')}</div><div class="mf-notes">${notes.join(' · ')}</div></div>`);
+    out.push(`<div class="mf"><div class="mf-top"><b>Manifest ${esc(num)}</b>${list[0].origin ? ` <span class="muted">· ${esc(list[0].origin)}</span>` : ''}${recv.byManifest[num] ? `<div class="mf-recv${recv.byManifest[num].got === recv.byManifest[num].lines ? ' ok' : ''}">📦 ${recvText(recv.byManifest[num])}</div>` : ''}</div><div class="mf-pages">${list.map(chip).join('')}</div><div class="mf-notes">${notes.join(' · ')}</div></div>`);
   }
   if (loose.length) out.push(`<div class="mf"><div class="mf-top"><b>${loose.some((p) => p.status === 'ok') ? 'Header not read' : 'Photos'}</b></div><div class="mf-pages">${loose.map(chip).join('')}</div></div>`);
   const ok = pages.filter((p) => p.status === 'ok');
@@ -429,7 +432,8 @@ function renderPages() {
   const reading = pages.filter((p) => p.status === 'reading').length;
   const flags = [reading ? `⏳ ${reading} reading` : '', failed ? `✕ ${failed} not read` : '', flagged ? `⚠ ${flagged} to check` : ''].filter(Boolean).join(' · ');
   const summary = `<button class="pages-toggle" id="pages-toggle" aria-expanded="${pagesOpen}">${pagesOpen ? '▾ Hide' : '▸ Show'} manifest pages: ${ok.length} read · ${ok.reduce((n, p) => n + (p.rows || 0), 0)} rows${flags ? ` · <b class="${failed || flagged ? 'bad-t' : ''}">${flags}</b>` : ' · ✓'}</button>`;
-  el.innerHTML = summary + (pagesOpen ? `<div class="hint small-hint">Tap a page to see the photo and check the row count.</div>${out.join('')}` : '');
+  const counter = recv.lines ? `<div class="recv-count${recv.got === recv.lines ? ' ok' : ''}" role="status" aria-live="polite">📦 <b>${recv.got}</b> of <b>${recv.lines}</b> line${recv.lines === 1 ? '' : 's'} received${recv.got === recv.lines ? ' ✓ all' : ` · ${recv.lines - recv.got} to go`}</div>` : '';
+  el.innerHTML = counter + summary + (pagesOpen ? `<div class="hint small-hint">Tap a page to see the photo and check the row count.</div>${out.join('')}` : '');
   $('pages-toggle').onclick = () => {
     pagesOpen = !pagesOpen;
     try { localStorage.setItem('pallet-router-pages-open', pagesOpen ? '1' : '0'); } catch { /* ignore */ }
