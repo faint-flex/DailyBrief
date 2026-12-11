@@ -312,6 +312,9 @@ ol.stops li.asking { flex-wrap: wrap; }
 .mv-stop b { color: var(--text); margin-right: 6px; }
 
 /* "X of Y lines received" (manifest section). The text says it; colour is only extra. */
-.recv-count { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 10px 14px; margin: 6px 0; font-size: 19px; }
-.recv-count.ok, .mf-recv.ok { color: var(--good); }
+.recv-count { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 6px 14px; margin: 6px 0; }
+.recv-row { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; font-size: 18px; padding: 6px 0; border-bottom: 1px solid var(--line); }
+.recv-row:last-child { border-bottom: 0; }
+.recv-row.ok, .mf-recv.ok { color: var(--good); }
+.recv-total { font-size: 15px; color: var(--muted); padding: 6px 0 2px; }
 .mf-recv { font-size: 15px; margin-top: 2px; }

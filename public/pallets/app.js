@@ -432,7 +432,10 @@ function renderPages() {
   const reading = pages.filter((p) => p.status === 'reading').length;
   const flags = [reading ? `⏳ ${reading} reading` : '', failed ? `✕ ${failed} not read` : '', flagged ? `⚠ ${flagged} to check` : ''].filter(Boolean).join(' · ');
   const summary = `<button class="pages-toggle" id="pages-toggle" aria-expanded="${pagesOpen}">${pagesOpen ? '▾ Hide' : '▸ Show'} manifest pages: ${ok.length} read · ${ok.reduce((n, p) => n + (p.rows || 0), 0)} rows${flags ? ` · <b class="${failed || flagged ? 'bad-t' : ''}">${flags}</b>` : ' · ✓'}</button>`;
-  const counter = recv.lines ? `<div class="recv-count${recv.got === recv.lines ? ' ok' : ''}" role="status" aria-live="polite">📦 <b>${recv.got}</b> of <b>${recv.lines}</b> line${recv.lines === 1 ? '' : 's'} received${recv.got === recv.lines ? ' ✓ all' : ` · ${recv.lines - recv.got} to go`}</div>` : '';
+  // Per manifest, always visible (LyFe 12-11: "I need it per manifest"). Overall total only as a small line when there are 2+.
+  const nums = Object.keys(recv.byManifest);
+  const recvRow = (label, r) => `<div class="recv-row${r.got === r.lines ? ' ok' : ''}"><span>📦 ${label}</span><span><b>${r.got}</b> of <b>${r.lines}</b> received${r.got === r.lines ? ' ✓ all' : ` · ${r.lines - r.got} to go`}</span></div>`;
+  const counter = recv.lines ? `<div class="recv-count" role="status" aria-live="polite">${nums.map((n) => recvRow(`Manifest ${esc(n)}`, recv.byManifest[n])).join('')}${nums.length !== 1 ? `<div class="recv-total">${nums.length ? 'All manifests' : 'Lines'}: ${recv.got} of ${recv.lines} received</div>` : ''}</div>` : '';
   el.innerHTML = counter + summary + (pagesOpen ? `<div class="hint small-hint">Tap a page to see the photo and check the row count.</div>${out.join('')}` : '');
   $('pages-toggle').onclick = () => {
     pagesOpen = !pagesOpen;
