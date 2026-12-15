@@ -254,29 +254,34 @@ export function moveStopTo(drivers, fromId, fromIndex, toId, toIndex) {
  * for it is on today's list: a sticker scan or a hand mark ("✓" code), matched
  * exactly, by its interline pro (from the pool row), or with a piece suffix/prefix
  * around a 6+ character pro#, like findStop. Pages without a manifest# count
- * toward the overall total only. Returns { lines, got, byManifest: { [num]: { lines, got } } }.
+ * toward the overall total only. Each manifest also lists its lines not received yet
+ * (`missing`, pro#s as printed, in page order) so the app can show which stops are
+ * still out. Returns { lines, got, missing, byManifest: { [num]: { lines, got, missing } } }.
  */
 export function manifestReceived(pages = [], pallets = [], pool = []) {
   const scans = [...new Set(pallets.map((p) => norm(p.pro || p.code)).filter((k) => k.length >= 3))];
   const scanSet = new Set(scans);
   const hit = (key) => scanSet.has(key) || (key.length >= 6 && scans.some((s) => s.length > key.length && (s.startsWith(key) || s.endsWith(key))));
-  const seen = new Map(); // line key -> manifest#
-  for (const p of pages) {
+  const seen = new Map(); // line key -> { num: manifest#, pro: as printed, order }
+  const sorted = pages.map((p, i) => ({ p, i })).sort((a, b) => (Number(a.p.page) || 999) - (Number(b.p.page) || 999) || a.i - b.i);
+  for (const { p } of sorted) {
     if (p.status !== 'ok' || !Array.isArray(p.pros)) continue;
     for (const pro of p.pros) {
       const k = norm(pro);
       if (k.length < 3) continue;
-      if (!seen.has(k) || (!seen.get(k) && p.manifest)) seen.set(k, p.manifest || '');
+      const had = seen.get(k);
+      if (!had) seen.set(k, { num: p.manifest || '', pro: String(pro) });
+      else if (!had.num && p.manifest) had.num = p.manifest;
     }
   }
-  const out = { lines: 0, got: 0, byManifest: {} };
-  for (const [k, num] of seen) {
+  const out = { lines: 0, got: 0, missing: [], byManifest: {} };
+  for (const [k, { num, pro }] of seen) {
     const row = pool.find((r) => norm(r.pro) === k);
     const got = hit(k) || (!!row?.alt && hit(norm(row.alt)));
-    out.lines += 1; if (got) out.got += 1;
+    out.lines += 1; if (got) out.got += 1; else out.missing.push(pro);
     if (num) {
-      const m = out.byManifest[num] || (out.byManifest[num] = { lines: 0, got: 0 });
-      m.lines += 1; if (got) m.got += 1;
+      const m = out.byManifest[num] || (out.byManifest[num] = { lines: 0, got: 0, missing: [] });
+      m.lines += 1; if (got) m.got += 1; else m.missing.push(pro);
     }
   }
   return out;
