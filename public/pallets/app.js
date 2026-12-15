@@ -434,16 +434,56 @@ function renderPages() {
   const summary = `<button class="pages-toggle" id="pages-toggle" aria-expanded="${pagesOpen}">${pagesOpen ? '▾ Hide' : '▸ Show'} manifest pages: ${ok.length} read · ${ok.reduce((n, p) => n + (p.rows || 0), 0)} rows${flags ? ` · <b class="${failed || flagged ? 'bad-t' : ''}">${flags}</b>` : ' · ✓'}</button>`;
   // Per manifest, always visible (LyFe 12-11: "I need it per manifest"). No overall total: LyFe loads one truck's manifest at a time.
   const nums = Object.keys(recv.byManifest);
-  const recvRow = (label, r) => `<div class="recv-row${r.got === r.lines ? ' ok' : ''}"><span>📦 ${label}</span><span><b>${r.got}</b> of <b>${r.lines}</b> received${r.got === r.lines ? ' ✓ all' : ` · ${r.lines - r.got} to go`}</span></div>`;
-  const counter = recv.lines ? `<div class="recv-count" role="status" aria-live="polite">${nums.map((n) => recvRow(`Manifest ${esc(n)}`, recv.byManifest[n])).join('')}${nums.length ? '' : recvRow('Lines', recv)}</div>` : '';
+  // Tap a row to see WHICH lines are not received yet (LyFe 12-15), with each one's stop and a Mark here.
+  const recvRow = (key, label, r) => {
+    const all = r.got === r.lines;
+    const open = !all && recvOpen.has(key);
+    const text = `<span>📦 ${label}</span><span><b>${r.got}</b> of <b>${r.lines}</b> received${all ? ' ✓ all' : ` · ${r.lines - r.got} to go`}</span>`;
+    if (all) return `<div class="recv-row ok">${text}</div>`;
+    return `<button class="recv-row recv-tap" data-recv="${esc(key)}" aria-expanded="${open}">${text}<span class="recv-hint">${open ? '▾ Hide' : '▸ Show'} ${r.lines - r.got} not received</span></button>${open ? missingList(r.missing) : ''}`;
+  };
+  const counter = recv.lines ? `<div class="recv-count" role="status" aria-live="polite">${nums.map((n) => recvRow(n, `Manifest ${esc(n)}`, recv.byManifest[n])).join('')}${nums.length ? '' : recvRow('', 'Lines', recv)}</div>` : '';
   el.innerHTML = counter + summary + (pagesOpen ? `<div class="hint small-hint">Tap a page to see the photo and check the row count.</div>${out.join('')}` : '');
   $('pages-toggle').onclick = () => {
     pagesOpen = !pagesOpen;
     try { localStorage.setItem('pallet-router-pages-open', pagesOpen ? '1' : '0'); } catch { /* ignore */ }
     renderPages();
   };
+  el.querySelectorAll('[data-recv]').forEach((b) => {
+    b.onclick = () => {
+      const k = b.dataset.recv;
+      if (recvOpen.has(k)) recvOpen.delete(k); else recvOpen.add(k);
+      renderPages();
+    };
+  });
+  el.querySelectorAll('[data-miss-open]').forEach((b) => { b.onclick = () => { const [id, i] = b.dataset.missOpen.split(':'); openStop(id, Number(i)); }; });
+  el.querySelectorAll('[data-miss-here]').forEach((b) => {
+    b.onclick = () => {
+      const pro = b.dataset.missHere;
+      const hit = findStop(state.drivers, pro);
+      state.pallets.push({ code: `${pro}${MARK}`, at: Date.now(), driverId: hit?.driver.id || null, pro: hit ? hit.driver.stops[hit.index].pro : null });
+      save(); toast(`✋ ${pro} marked here`); render();
+    };
+  });
   el.querySelectorAll('[data-page]').forEach((b) => { b.onclick = () => showPage(b.dataset.page); });
   el.querySelectorAll('[data-reread]').forEach((b) => { b.onclick = () => readManifest(b.dataset.reread); });
+}
+// Which manifests have their "not received" list open (this phone only, for this visit).
+const recvOpen = new Set();
+/** The lines of one manifest not received yet: pro#, where it goes, whose route and stop, and a Mark here button. */
+function missingList(pros = []) {
+  if (!pros.length) return '';
+  const rows = pros.map((pro) => {
+    const a = (state.pool || []).find((r) => sameRow(r, pro));
+    const hit = findStop(state.drivers, pro);
+    const route = hit
+      ? `<button class="nr-route" data-miss-open="${esc(hit.driver.id)}:${hit.index}">${chip(hit.driver)} <b>Stop ${hit.index + 1}</b></button>`
+      : '<span class="muted">Not on a route yet</span>';
+    return `<li class="nr"><div class="nr-top"><span class="pro">${esc(pro)}${a?.alt ? ` <span class="muted">· ${esc(a.alt)}</span>` : ''}</span>${route}</div>
+      ${a?.name || a?.street ? `<div class="nr-addr"><b>${esc(a.name || '')}</b>${a.street ? ` · ${esc(a.street)}` : ''}${a.city ? ` · ${esc(a.city)}` : ''}</div>` : ''}
+      <button class="look-mark" data-miss-here="${esc(pro)}">✋ Mark here</button></li>`;
+  }).join('');
+  return `<ul class="nr-list" aria-label="Lines not received">${rows}</ul>`;
 }
 function showPage(id) {
   const p = state.pages.find((x) => x.id === id);
